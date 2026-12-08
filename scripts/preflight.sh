@@ -59,7 +59,7 @@ if [ "$PLATFORM" != windows ]; then
       ok "vendor/bin/$BIN"
     else
       if [ "$BIN" = phpunit ]; then
-        warn "vendor/bin/phpunit missing: composer require --dev \"drupal/core-dev:<major.minor of drupal/core>.*\" (core-dev must match the installed core, or the wrong PHPUnit comes in)."
+        warn "vendor/bin/phpunit missing: composer require --dev \"drupal/core-dev:<major.minor of drupal/core>.*\" -W, before paratest (core-dev must match the installed core, or the wrong PHPUnit comes in)."
       else
         warn "vendor/bin/paratest missing: composer require --dev brianium/paratest (without -W, so it keeps the installed PHPUnit)."
       fi
@@ -70,7 +70,9 @@ if [ "$PLATFORM" != windows ]; then
     lock_version() { jq -r --arg n "$1" '[(.packages // []), (."packages-dev" // [])] | add | map(select(.name == $n)) | .[0].version // ""' "$REPO_ROOT/composer.lock" | sed 's/^v//'; }
     CORE_V=$(lock_version drupal/core); DEV_V=$(lock_version drupal/core-dev)
   fi
-  if [ -n "$CORE_V" ] && [ -n "$DEV_V" ]; then
+  if [ -n "$CORE_V" ] && [ -z "$DEV_V" ]; then
+    warn "drupal/core-dev is not installed: composer require --dev \"drupal/core-dev:$(echo "$CORE_V" | cut -d. -f1,2).*\" -W (Kernel and Functional tests need it)."
+  elif [ -n "$CORE_V" ] && [ -n "$DEV_V" ]; then
     if [ "$(echo "$CORE_V" | cut -d. -f1,2)" = "$(echo "$DEV_V" | cut -d. -f1,2)" ]; then
       ok "drupal/core-dev $DEV_V matches drupal/core $CORE_V"
     else

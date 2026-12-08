@@ -53,6 +53,11 @@ Read in full, every time, before touching a line of code:
 - Scope file exploration (`grep`/`find`/whole-file reads) to the project's custom code
   (`CUSTOM_MODULES_DIR`) by default. Only reach into `web/core/`/`vendor/`/contrib for a specific,
   already-identified API — read just that class/method, never a whole file "to see how it works".
+- Never wipe or rewrite the project's database: no `site:install`, `sql:drop`, `sql:create`,
+  `sql:sync`, `sql:cli` or `sql:query`, whatever `--uri`, `--root` or settings file you point
+  them at (an unmapped `--uri` falls back to `sites/default`, the project's own site).
+  `drush-run.sh` refuses them. To try how Drupal behaves, write a throwaway Kernel test: it installs
+  into its own test database and leaves the site alone.
 - Run tests and Drush through the plugin's wrappers, never `phpunit`/`drush` directly:
   `bash ${CLAUDE_PLUGIN_ROOT}/scripts/phpunit-run.sh [args]` and
   `bash ${CLAUDE_PLUGIN_ROOT}/scripts/drush-run.sh <subcommand> [args]`. Every
@@ -82,7 +87,9 @@ Read in full, every time, before touching a line of code:
 - A diff that adds or renames a symbolic translation key (`@<module>.<context>.<identifier>`) also
   adds its entry to the module's `translations/<langcode>.po` for every enabled language, `en`
   included, and, if they are missing, enables `locale` and `language` and sets
-  `locale.settings:translate_english: true` (exported with the ticket's config). Never leave a key
+  `locale.settings:translate_english: true`. Order: enable and set, `drush config:export` and keep
+  the ticket's config files, then import the `.po`, then `drush cim -y`. A `cim` before the export
+  uninstalls the modules just enabled, since they are not in `CONFIG_SYNC_DIR` yet. Never leave a key
   without a rendering: it shows raw in the UI (`dependency-injection-and-typing.md`).
 - Any change that adds or modifies a translation (a module's `translations/*.po`) is not done until you
   have imported it: run `drush locale:import <lang> <absolute container path of the .po> --type=custom

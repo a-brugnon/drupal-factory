@@ -67,7 +67,9 @@ plan you're auditing.
 - **Toolchain claims without a trial**: any decision that depends on how a toolchain (Composer,
   npm, drush, the Drupal runtime) behaves must quote the scratch trial (command and result) in `design.md`; flag
   every such claim that is asserted without one (an untested toolchain claim costs a developer restart). When the plan borrows a setup from a reference
-  project, flag it if only fragments of that project's config seem to have been read.
+  project, flag it if only fragments of that project's config seem to have been read. A trial
+  quoted as run against the project's own site or database (site install, `sql:*`, `cim`, `cex`,
+  `config:set`, module enable or uninstall) is a finding too: it should have been a throwaway Kernel test.
 - **Public surface (only when `design.md` has a `## Public surface` section)**: every class, method,
   service id, route, permission, hook, config key or Drush command named in `tasks.md`, the spec delta or
   the docs tasks appears in the surface, and every surface entry is used by a task; method signatures are

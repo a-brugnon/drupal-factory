@@ -32,7 +32,8 @@ them; review the diff as if you had never seen them.
 - Objective static-analysis signal as a supplement to manual review, scoped to only the changed
   files (never the whole codebase): `vendor/bin/phpcs --standard=Drupal,DrupalPractice
   <changed-file-paths>` through the project's Drupal runtime (`RUNTIME_EXEC`, with the tool path
-  under `RUNTIME_ROOT`). A phpcs violation is a finding like any other — cite the
+  under `RUNTIME_ROOT`). phpcs prints nothing and exits 0 when the files have no violation: that is
+  a clean result, not a failure to run. Report it as "phpcs: clean". A phpcs violation is a finding like any other — cite the
   actual sniff name and line, don't just paraphrase it.
 
 ## What you never do

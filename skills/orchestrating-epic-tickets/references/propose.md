@@ -56,6 +56,13 @@ backed, before implementation, by a real trial in a scratch directory outside th
 command and its result quoted in `design.md`; when a reference project is used, read its
 `require`, `extra` and `config` blocks in full, never by keyword grep.
 
+A trial never touches the project's site or database. How Drupal behaves is trialled in a throwaway
+Kernel test (it installs into its own test database), or with read-only commands on the site
+(`drush php:eval` that only reads, `config:get`, `status`, an HTTP GET). Never `site:install`,
+`sql:*`, `cim`, `cex`, `config:set`, `en` or `pmu` on the project's site during a trial, and never a
+second site under the docroot: an unmapped `--uri` falls back to `sites/default`. `drush-run.sh`
+refuses the commands that wipe the database.
+
 ### Verification section
 
 Have the propose subagent end `tasks.md` with a **Verification** section listing every check the

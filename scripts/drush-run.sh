@@ -9,8 +9,27 @@
 #
 # Usage: drush-run.sh <drush subcommand + args...>
 # Example: drush-run.sh cr
+#
+# Commands that wipe or rewrite the project's database (site:install, sql:drop, sql:create,
+# sql:sync, sql:cli, sql:query and their aliases) are refused (exit 3): an option such as --uri does
+# not protect the site, since an unmapped --uri falls back to sites/default. Only the user may run
+# them, or allow one call with DRUPAL_FACTORY_ALLOW_DESTRUCTIVE=1.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
+
+DRUSH_CMD=""
+for arg in "$@"; do
+  case "$arg" in -*) ;; *) DRUSH_CMD="$arg"; break ;; esac
+done
+case "$DRUSH_CMD" in
+  site:install | site-install | si | sql:drop | sql-drop | sql:create | sql-create | sql:sync | sql-sync | \
+  sql:cli | sql-cli | sqlc | sql:query | sql-query | sqlq)
+    if [ "${DRUPAL_FACTORY_ALLOW_DESTRUCTIVE:-}" != 1 ]; then
+      echo "REFUSED: 'drush $DRUSH_CMD' can wipe or rewrite the project's database (an unmapped --uri falls back to sites/default). Trial in a Kernel test instead, or ask the user." >&2
+      exit 3
+    fi
+    ;;
+esac
 
 mkdir -p "$FACTORY_LOG_DIR"
 RAW_LOG="$FACTORY_LOG_DIR/drush-$$.log"

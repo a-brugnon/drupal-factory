@@ -93,6 +93,9 @@ a key never reaches the UI raw:
   pairs.
 - The changed `.po` files are imported (`drush locale:import <langcode> <path> --type=custom
   --override=all`, then `drush cim -y`, as the developer rules say) before the ticket is done.
+- Order on the ticket that enables them: enable `locale` and `language`, set `translate_english`,
+  `drush config:export`, then the `.po` import, then `drush cim -y`. A `cim` before the export
+  uninstalls the modules just enabled, since `CONFIG_SYNC_DIR` does not list them yet.
 
 **Why**: a key without a rendering is shown as is (`@module.settings_form.title`) in menus, forms
 and messages. Tests rarely see it, since Kernel and Functional tests run without the project's

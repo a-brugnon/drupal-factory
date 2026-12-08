@@ -6,7 +6,7 @@
 
 - Ticket tool: Jira. One ticket = one branch. Branch name = the ticket key exactly (for example `ABC-123`).
 - Commit format: `[TICKET-KEY] type:message` (adapt to your convention; the plugin reads it from here).
-- Merge requests target the integration branch (`INTEGRATION_BRANCH` of `.claude/drupal-factory.env`).
+- Merge requests target the integration branch (`INTEGRATION_BRANCH` of `.drupal-factory/profile.env`).
 
 ### Documentation
 

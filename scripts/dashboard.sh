@@ -12,11 +12,10 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
 
-export REPO_ROOT FACTORY_ROOT STATE_DIR="${STATE_DIR:-.claude/state/orchestrating-epic-tickets}"
-RUN_DIR="$REPO_ROOT/.claude/drupal-factory"
-PID_FILE="$RUN_DIR/dashboard.pid"
-URL_FILE="$RUN_DIR/dashboard.url"
-LOG_FILE="$RUN_DIR/.logs/dashboard.log"
+export REPO_ROOT FACTORY_ROOT STATE_DIR
+PID_FILE="$FACTORY_LOCAL_DIR/dashboard.pid"
+URL_FILE="$FACTORY_LOCAL_DIR/dashboard.url"
+LOG_FILE="$FACTORY_LOG_DIR/dashboard.log"
 PORT="${DASHBOARD_PORT:-4777}"
 
 running() { [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
@@ -24,7 +23,7 @@ running() { [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
 case "${1:-}" in
   start)
     if running; then echo "$(cat "$URL_FILE")"; exit 0; fi
-    mkdir -p "$RUN_DIR/.logs"
+    mkdir -p "$FACTORY_LOG_DIR"
     for offset in 0 1 2 3 4 5 6 7 8 9; do
       candidate=$((PORT + offset))
       if python3 -I - "$candidate" <<'PY'

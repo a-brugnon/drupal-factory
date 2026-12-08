@@ -56,9 +56,9 @@ and use `Read` with `offset`/`limit` for a known section. Read `INDEX.md` and th
 about to edit it or when a narrow lookup was not enough. Do not re-read a file already in the
 context unless it was edited since.
 
-This whole directory is **local-only**: never commit it. Add `STATE_DIR` (this skill's own
-subfolder, not a shared parent that other skills may also use) to the repo's
-`.gitignore` the first time you create it (skip if already present). Write everything in
+This whole directory is **local-only**: never commit it. `init-project.sh` puts `STATE_DIR`
+(default `.drupal-factory/state/`) in the repo's `.gitignore`; add it yourself if it is missing.
+Never move it under `.claude/`: Claude Code refuses agent edits there. Write everything in
 **English**, regardless of the language the conversation is happening in — these files may be
 read by a different agent/session later.
 

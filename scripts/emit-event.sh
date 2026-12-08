@@ -11,5 +11,5 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
 
 [ "${DASHBOARD:-on}" = "off" ] && exit 0
-export REPO_ROOT FACTORY_ROOT STATE_DIR="${STATE_DIR:-.claude/state/orchestrating-epic-tickets}"
+export REPO_ROOT FACTORY_ROOT STATE_DIR
 exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/dashboard.py" emit "$@"

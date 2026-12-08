@@ -29,7 +29,14 @@ FILTERED=$(grep -E \
 if [ "$STATUS" -eq 0 ] && [ -z "$FILTERED" ]; then
   echo "OK - no errors/warnings. Full log: $RAW_LOG"
 else
-  echo "$FILTERED"
+  [ -n "$FILTERED" ] && echo "$FILTERED"
+  if [ "$STATUS" -ne 0 ]; then
+    # Drush prints console errors as an "In <File>.php line <N>:" header followed by an indented
+    # message block, which the patterns above do not catch: show the end of the log, where it is.
+    echo "--- end of the raw log:"
+    sed -e 's/\x1b\[[0-9;]*m//g' "$RAW_LOG" | grep -v '^\s*$' | grep -Ev '^#[0-9]+ .*/(vendor|web/core)/|^#[0-9]+ \{main\}' \
+      | sed -e 's/^ \{2,\}/  /' | tail -n 15
+  fi
   echo "STATUS=$STATUS - full log: $RAW_LOG"
 fi
 

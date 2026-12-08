@@ -72,13 +72,16 @@ In each project (never in the plugin):
 
 - `CLAUDE.md`: it defines the commit message format and the branch naming that the plugin follows.
 - `docs/` (ADRs, module and endpoint documentation, project-specific good practices) and `openspec/`.
-- The project profile `.claude/drupal-factory.env`.
-- The orchestrator state (`STATE_DIR`, local, never committed), including the run logs under `STATE_DIR/runs/`, and the script logs under `.claude/drupal-factory/.logs/`.
+- The project profile `.drupal-factory/profile.env` (committed).
+- The orchestrator state (`STATE_DIR`, default `.drupal-factory/state/`, local, never committed), including the run logs under `STATE_DIR/runs/`, and the script logs, test PHP settings and run marker under `.drupal-factory/local/` (never committed).
+- A root `phpunit.xml` (created by `init-project.sh` from core's `phpunit.xml.dist`).
+
+Nothing of the plugin lives under `.claude/`: Claude Code treats that directory as sensitive and refuses agent edits there, so the profile and the state would become read-only for the orchestrators. A profile found at the old place `.claude/drupal-factory.env` still works with a warning; `init-project.sh` moves it.
 - Secrets, notably the Jira credentials file.
 
 ## Project profile
 
-Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-factory.env` at the repository root and edit it. It is a shell-sourceable file (`KEY=value`); never put a secret in it. Every script and skill reads the project's facts from it.
+`init-project.sh` copies `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.drupal-factory/profile.env` at the repository root; edit it. It is a shell-sourceable file (`KEY=value`); never put a secret in it. `init-project.sh` also writes `.drupal-factory/.gitattributes`, which keeps it in LF line endings (not the root `.gitattributes`, which Drupal's composer scaffold rewrites): with `core.autocrlf=true` (common on Windows and WSL), git would otherwise check it out with CRLF after a branch switch (the scripts drop the carriage returns anyway). Every script and skill reads the project's facts from it.
 
 | Variable | Meaning |
 |---|---|
@@ -88,6 +91,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-fac
 | `JIRA_BASE_URL` | Jira Cloud base URL. |
 | `JIRA_PROJECT_KEY` | Project key used to find the scrum board (current sprint). |
 | `JIRA_CREDENTIALS_FILE` | File exporting the Jira credentials, outside the repository. |
+| `JIRA_EPIC_CHILDREN` | How an epic's children are found: `parent` (default: the issues whose parent is the epic) or `link:<link type name>` (for example `link:Contain`: the issues the epic links to with that type). |
 | `JIRA_STATUS_ORDER` | Workflow statuses in order, `\|`-separated; `jira.sh to` walks them one transition at a time. |
 | `JIRA_STATUS_IN_PROGRESS`, `JIRA_STATUS_CODE_REVIEW` | Status names the orchestrator moves tickets to. |
 | `MAIN_BRANCH` | Main branch. |
@@ -100,11 +104,12 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-fac
 | `CONFIG_SYNC_DIR` | Configuration sync directory. |
 | `RECIPES_DIR` | Recipes directory (skipped when absent). |
 | `RECIPE_APPLY_BIN` | Command (inside the runtime) that applies a recipe. |
-| `SIMPLETEST_DB_DEFAULT`, `SIMPLETEST_BASE_URL_DEFAULT` | Test database and base URL used by `phpunit-run.sh` when not exported: a dedicated test database service, never the site's own database. |
+| `SIMPLETEST_DB_DEFAULT`, `SIMPLETEST_BASE_URL_DEFAULT` | Test database and base URL used by `phpunit-run.sh` when not exported. Default: a SQLite file inside the runtime, which needs no extra service; for heavy parallel runs, a dedicated MySQL service of the runtime. Never the site's own database. |
 | `FIXTURE_CACHE_ENV_VAR` | Optional name of the environment variable the project's Kernel test bases read to locate a fixture cache; empty disables it. |
 | `DOCS_DIR`, `DOCS_MODULES_DIR`, `DOCS_ENDPOINTS_DIR`, `DOCS_ADR_DIR` | Project documentation locations. |
 | `GOOD_PRACTICES_DIR` | Project-specific good practices, complementing the plugin's baseline. |
-| `STATE_DIR` | Orchestrator state directory (local, never committed). |
+| `STATE_DIR` | Orchestrator state directory (default `.drupal-factory/state`, local, never committed; never under `.claude/`). |
+| `KNOWLEDGE_BASE_DIR` | Optional knowledge base of precedents read by the orchestrators (default `.drupal-factory/knowledge`). |
 | `DASHBOARD`, `DASHBOARD_PORT` | `on` (default) or `off`; start port of the live dashboard (default `4777`). With `off` no event is written and progress goes back to the chat. |
 | `PUBLIC_SURFACE_VALIDATION` | `on` (default) or `off`. `orchestrating-epic-tickets` only (the batch orchestrator never uses it). `on`: the plan lists the names and signatures it introduces (Public surface) and the run stops once, before implementation, for you to validate them. `off`: the plan is self-approved and the run has no such stop. A user message can override it for one run. |
 
@@ -118,8 +123,13 @@ The file named by `JIRA_CREDENTIALS_FILE` is sourced by `jira.sh`. Keep it outsi
 ## Prerequisites
 
 - A Drupal runtime reachable through `RUNTIME_EXEC` (DDEV, or any wrapper; empty for a host PHP).
+- The test tools in the project: `composer require --dev drupal/core-dev brianium/paratest` (paratest runs the parallel and whole-suite test runs), and a root `phpunit.xml` (`init-project.sh` creates it).
 - The OpenSpec CLI (`openspec`).
 - `git`, `jq`, `curl`, `python3`.
+- **GitLab** as the git server: the merge request is opened by the push itself (GitLab push options, `scripts/push-and-open-mr.sh`). Another server refuses the push options; open the merge request by hand there.
+- **Jira** (Cloud REST API v3 and Agile API) as the ticket tool.
+
+`preflight.sh` checks the runtime, the site URL and the test tools, and prints a WARN line for each missing piece.
 
 Supported platforms: Linux, macOS and WSL (start Claude Code inside WSL; preflight stops on native Windows).
 

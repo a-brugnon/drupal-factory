@@ -27,7 +27,10 @@ HEAD="${2:-HEAD}"
 CUSTOM="$CUSTOM_MODULES_DIR"
 CORE_EXTENSION="$CONFIG_SYNC_DIR/core.extension.yml"
 
-FILES=$(git diff --name-only "$BASE" "$HEAD")
+for REF in "$BASE" "$HEAD"; do
+  git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "ERROR: '$REF' is not a commit of this repository" >&2; exit 2; }
+done
+FILES=$(git diff --name-only "$BASE" "$HEAD") || exit 2
 
 declare -A FULL=()
 add_full() {

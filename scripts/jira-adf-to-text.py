@@ -32,19 +32,34 @@ def flatten(node):
 
 
 def main():
-    issue = json.load(sys.stdin)
+    raw = sys.stdin.read()
+    if not raw.strip():
+        sys.stderr.write('ERROR: no issue JSON on stdin (jira.sh failed: see its error above)\n')
+        return 4
+    issue = json.loads(raw)
     fields = issue['fields']
     out = '# %s - %s\n\n' % (issue['key'], fields['summary'])
+    status = (fields.get('status') or {}).get('name')
+    parent = (fields.get('parent') or {}).get('key')
+    if status or parent:
+        out += 'Status: %s%s\n\n' % (status or '?', '; parent: %s' % parent if parent else '')
     description = fields.get('description')
     if description:
         out += ''.join(flatten(node) + '\n' for node in description['content'])
-    links = []
-    for link in fields.get('issuelinks', []):
-        other = link.get('outwardIssue') or link.get('inwardIssue')
-        links.append((link['type']['name'], other['key']))
-    out += '\n## Issue links\n' + json.dumps(links) + '\n'
+    out += '\n## Issue links\n'
+    links = fields.get('issuelinks') or []
+    for link in links:
+        if link.get('outwardIssue'):
+            other, verb = link['outwardIssue'], link['type'].get('outward', link['type']['name'])
+        else:
+            other, verb = link['inwardIssue'], link['type'].get('inward', link['type']['name'])
+        other_status = ((other.get('fields') or {}).get('status') or {}).get('name', '?')
+        out += '- %s %s (%s, %s)\n' % (verb, other['key'], link['type']['name'], other_status)
+    if not links:
+        out += 'None.\n'
     sys.stdout.write(out)
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

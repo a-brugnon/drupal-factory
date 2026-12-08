@@ -49,6 +49,18 @@ if [ "$PLATFORM" != windows ]; then
   else
     warn "Drupal runtime not reachable or Drupal not bootstrapped (RUNTIME_EXEC='$RUNTIME_EXEC'): start it before the first wave."
   fi
+  if [ -f "$REPO_ROOT/phpunit.xml" ]; then
+    ok "phpunit.xml at the repository root"
+  else
+    warn "no phpunit.xml at the repository root: phpunit-run.sh refuses to run (init-project.sh derives one from core/phpunit.xml.dist)."
+  fi
+  for BIN in phpunit paratest; do
+    if [ -e "$REPO_ROOT/vendor/bin/$BIN" ]; then
+      ok "vendor/bin/$BIN"
+    else
+      warn "vendor/bin/$BIN missing: composer require --dev $([ "$BIN" = phpunit ] && echo drupal/core-dev || echo brianium/paratest)."
+    fi
+  done
   if [ -n "${LOCAL_SITE_URL:-}" ]; then
     HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOGIN_URL" || true)
     if [ "$HTTP_CODE" = 200 ]; then

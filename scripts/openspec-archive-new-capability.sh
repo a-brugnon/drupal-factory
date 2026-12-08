@@ -20,7 +20,13 @@ DELTA="$C/specs/$CAP/spec.md"
 if grep -qE '^## (MODIFIED|REMOVED|RENAMED) Requirements' "$DELTA"; then
   echo "ERROR: delta holds MODIFIED/REMOVED/RENAMED requirements; merge by hand" >&2; exit 3
 fi
-mkdir -p "$M"
+# Every check runs before the first write, so a refusal leaves nothing half done.
+DEST="openspec/changes/archive/$(date +%F)-$CHANGE"
+[ ! -e "$DEST" ] || { echo "ERROR: $DEST already exists" >&2; exit 3; }
+if [ -z "$(git ls-files -- "$C")" ] || [ -n "$(git status --porcelain -- "$C")" ]; then
+  echo "ERROR: $C must be committed and clean before the archive (git mv moves committed files only)" >&2; exit 3
+fi
+mkdir -p "$M" "$(dirname "$DEST")"
 {
   echo "## Purpose"
   echo
@@ -29,5 +35,8 @@ mkdir -p "$M"
   echo "## Requirements"
   sed '1{/^## ADDED Requirements/d}' "$DELTA"
 } > "$M/spec.md"
-git mv "$C" "openspec/changes/archive/$(date +%F)-$CHANGE"
+if ! git mv "$C" "$DEST"; then
+  rm -rf "$M"
+  echo "ERROR: git mv $C $DEST failed; the new main spec was removed again" >&2; exit 3
+fi
 openspec validate --specs 2>&1 | tail -3

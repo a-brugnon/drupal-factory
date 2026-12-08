@@ -14,7 +14,7 @@ start/end/status are called through run-log.sh, which loads the project profile 
 REPO_ROOT, STATE_DIR and FACTORY_ROOT.
 
 Layout (local, never committed):
-  <repo>/.claude/drupal-factory/active-run.json      marker of the active run (read by the hook)
+  <repo>/.drupal-factory/local/active-run.json       marker of the active run (read by the hook)
   <repo>/<STATE_DIR>/runs/<ID>/journal.jsonl         one JSON object per captured event
   <repo>/<STATE_DIR>/runs/<ID>/SUMMARY.md            written by end
 
@@ -33,7 +33,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
-MARKER_REL = os.path.join(".claude", "drupal-factory", "active-run.json")
+MARKER_REL = os.path.join(".drupal-factory", "local", "active-run.json")
 CMD_MAX = 300
 PROMPT_MAX = 200
 SECRET_RE = re.compile(

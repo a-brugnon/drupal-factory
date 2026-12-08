@@ -15,7 +15,7 @@
 # whose tests enable one of them. A changed file outside the custom modules directory
 # that can affect tests (config, composer, patches, phpunit.xml...) maps to no
 # module: it is listed, and only a full run covers it. Markdown, the docs directory,
-# openspec/ and .claude/ files are ignored.
+# openspec/, .claude/ and .drupal-factory/ files are ignored.
 #
 # Used twice per batch: as the baseline during Phase 1, while
 # planning agents leave the database and CPUs idle, so reds that pre-date the
@@ -76,7 +76,7 @@ changed_modules() {
         print best, $0
       }')
   impacted=$(echo "$mapping" | awk '$1 != "-" { print $1 }' | sort -u)
-  outside=$(echo "$mapping" | awk '$1 == "-" { print $2 }' | grep -vE "(\.md\$|^(${DOCS_DIR}|openspec|\.claude)/)")
+  outside=$(echo "$mapping" | awk '$1 == "-" { print $2 }' | grep -vE "(\.md\$|^(${DOCS_DIR}|openspec|\.claude|\.drupal-factory)/)")
 
   if [ -n "$outside" ]; then
     echo "Changed files outside custom modules (covered only by a full run): $(echo "$outside" | wc -l)" >&2

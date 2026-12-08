@@ -12,7 +12,7 @@ without them.
 ## Initiative policy (replaces asking)
 
 Whenever a step would ask the user, decide instead:
-1. Look for a precedent in the project's `.claude/knowledge/` (if it exists) and in the archived
+1. Look for a precedent in the project's knowledge base (`KNOWLEDGE_BASE_DIR`, if it exists) and in the archived
    OpenSpec changes; apply it.
 2. Else pick the option that complies with, in order: the project's `CLAUDE.md`, the ADRs
    (`DOCS_ADR_DIR`), the good practices (`GOOD_PRACTICES_DIR`, then

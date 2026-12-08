@@ -37,15 +37,16 @@ The charter authorises all four; don't skip or batch any of them for later.
 
 ### Epic completion check
 
-After setting this ticket's own Jira status, query the epic ticket's current `Contain` links
-(`jira.sh <EPIC-ID> get`, which returns its `issuelinks`) — not the locally-cached sequence
-table, which can predate a child added/removed after discovery — and check each direct `Contain`
-child's own status. If every direct `Contain` child of the epic is now done (its own Jira status
+After setting this ticket's own Jira status, list the epic's current children
+(`jira.sh <EPIC-ID> children`, one `KEY<TAB>STATUS<TAB>SUMMARY` line each, found as
+`JIRA_EPIC_CHILDREN` says) — not the locally-cached sequence table, which can predate a child
+added/removed after discovery — and check each direct child's own status. If every direct child of
+the epic is now done (its own Jira status
 is `JIRA_STATUS_CODE_REVIEW` or any later status of `JIRA_STATUS_ORDER`), transition the **epic
 ticket itself** to `JIRA_STATUS_CODE_REVIEW` too (same transitions-lookup + `jira.sh` pattern as any
 other Jira status change). Unresolved-predecessor tickets pulled into the sequence via `Blocks`
-(Step 1) are not `Contain` children and don't count toward this check either way. If any direct
-`Contain` child is still open, do nothing — this check runs after every ticket, not just a ticket
+(Step 1) are not children of the epic and don't count toward this check either way. If any direct
+child is still open, do nothing — this check runs after every ticket, not just a ticket
 suspected to be last, since the epic's child set can't be assumed stable without checking.
 
 ## Step 11 — Immediately after the MR is created

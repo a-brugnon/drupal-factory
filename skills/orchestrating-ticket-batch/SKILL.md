@@ -20,7 +20,7 @@ those tickets get a bounded developer/contributor loop (5 rounds maximum) before
 project provides a back-office reviewer agent.
 
 Knowledge base: the project's batch knowledge base (`KNOWLEDGE_BASE_DIR`, for example
-`.claude/knowledge/<family>/`, with its `decision-log.md`), when the project has one. Every plan agent
+`.drupal-factory/knowledge/<family>/`, with its `decision-log.md`), when the project has one. Every plan agent
 reads it before planning. A precedent there is applied without asking.
 
 ## Batch charter (the only upfront approval)

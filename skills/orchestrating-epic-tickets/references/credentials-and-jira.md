@@ -22,12 +22,18 @@ bash <plugin-root>/scripts/jira.sh <TICKET> <subcommand> [arg]
 
 | Subcommand | What it does | Expected result |
 |---|---|---|
-| `get` | `GET /rest/api/3/issue/<TICKET>?fields=summary,status,description,issuelinks,assignee` (fetch description; also the `issuelinks` of an epic for the completion check) | issue JSON |
+| `get` | `GET /rest/api/3/issue/<TICKET>?fields=summary,status,description,issuelinks,assignee,parent,issuetype` (fetch description, links, parent) | issue JSON |
+| `children` | the epic's children, found as `JIRA_EPIC_CHILDREN` says: `parent` (JQL `parent = <TICKET>`) or `link:<type>` (issues linked from the epic by that link type) | one `KEY<TAB>STATUS<TAB>SUMMARY` line per child |
 | `transitions` | `GET /rest/api/3/issue/<TICKET>/transitions` — find that specific issue's own transition id (`JIRA_STATUS_IN_PROGRESS`, `JIRA_STATUS_CODE_REVIEW`); never assume it is the same id as a previous ticket's, check per issue | transitions JSON |
 | `to <status>` | walks the workflow in `JIRA_STATUS_ORDER` one transition at a time until the named status is reached; use it instead of `transitions`+`go` when the target is several transitions away | `<TICKET> -> <status>` |
-| `go <id>` | `POST /rest/api/3/issue/<TICKET>/transitions` with that transition id | empty body on success |
+| `go <id>` | `POST /rest/api/3/issue/<TICKET>/transitions` with that transition id | HTTP 204 |
 | `assign` | `PUT /rest/api/3/issue/<TICKET>/assignee` with the `accountId` from `/rest/api/3/myself` | HTTP 204 |
 | `sprint` | resolves the CURRENT active sprint of the project's scrum board (`JIRA_PROJECT_KEY`) on every call (`GET /rest/agile/1.0/board?projectKeyOrId=<JIRA_PROJECT_KEY>&type=scrum`, then `GET /rest/agile/1.0/board/<id>/sprint?state=active`, then `POST /rest/agile/1.0/sprint/<sprintId>/issue` with `{"issues":["<TICKET>"]}`); never reuse a remembered sprint id. Refuses with exit 3 unless there is exactly one active sprint: relay that error to the user rather than picking one | `<TICKET> -> sprint <id> "<name>" (HTTP 204, expected 204)` |
+
+Exit codes: 0 ok, 2 usage (unknown subcommand, missing argument, status not in `JIRA_STATUS_ORDER`),
+3 refused (`sprint`), 4 Jira answered an error (HTTP 4xx/5xx; the message is on stderr) or no
+transition leads to the status, 5 credentials missing, 6 Jira unreachable. A non-zero exit is never
+a success: relay the stderr line instead of reading an empty stdout as "nothing found".
 
 `jira.sh` is a permanent plugin script: do not delete it.
 

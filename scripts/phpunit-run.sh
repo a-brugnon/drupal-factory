@@ -74,6 +74,15 @@ if [ "$RUNNER" = paratest ] && [ "$HAS_FUNCTIONAL" -eq 0 ]; then
   set -- --functional "$@"
 fi
 
+if [ ! -f "$REPO_ROOT/phpunit.xml" ]; then
+  echo "phpunit-run.sh: no phpunit.xml at the repository root. Run init-project.sh (it derives one from core/phpunit.xml.dist) or create it." >&2
+  exit 2
+fi
+if [ "$RUNNER" = paratest ] && [ ! -e "$REPO_ROOT/vendor/bin/paratest" ]; then
+  echo "phpunit-run.sh: --parallel needs brianium/paratest (composer require --dev brianium/paratest)." >&2
+  exit 2
+fi
+
 mkdir -p "$FACTORY_LOG_DIR"
 LOG_DIR="$FACTORY_LOG_DIR"
 RAW_LOG="$LOG_DIR/phpunit-$$.log"
@@ -105,11 +114,11 @@ OPCACHE_FLAGS="-d opcache.enable_cli=1 -d opcache.validate_timestamps=1"
 # the runtime, so the .ini is copied into the project and both paths are the
 # runtime-side ones.
 mkdir -p "$LOG_DIR/opcache"
-INI_PROJECT_DIR="$REPO_ROOT/.claude/drupal-factory/php-test.d"
+INI_PROJECT_DIR="$FACTORY_LOCAL_DIR/php-test.d"
 mkdir -p "$INI_PROJECT_DIR"
 cp "$FACTORY_ROOT/scripts/php-test.d/opcache-file-cache.ini" "$INI_PROJECT_DIR/opcache-file-cache.ini"
-INI_SCAN_DIR=":$RUNTIME_ROOT/.claude/drupal-factory/php-test.d"
-OPCACHE_DIR_ENV="DRUPAL_FACTORY_OPCACHE_DIR=$RUNTIME_ROOT/.claude/drupal-factory/.logs/opcache"
+INI_SCAN_DIR=":$RUNTIME_ROOT/$FACTORY_LOCAL_REL/php-test.d"
+OPCACHE_DIR_ENV="DRUPAL_FACTORY_OPCACHE_DIR=$RUNTIME_ROOT/$FACTORY_LOCAL_REL/logs/opcache"
 
 # Drupal's deprecation bridge enables Symfony's DebugClassLoader, which
 # inspects every loaded class for signature deprecations: about a quarter of
@@ -144,7 +153,7 @@ if [ "$FIXTURE_CACHE" -eq 1 ]; then
   FIXTURE_DIR="$LOG_DIR/fixtures-$$"
   mkdir "$FIXTURE_DIR"
   trap 'rm -rf "$FIXTURE_DIR"' EXIT
-  FIXTURE_ENV="$FIXTURE_CACHE_ENV_VAR=$RUNTIME_ROOT/.claude/drupal-factory/.logs/fixtures-$$"
+  FIXTURE_ENV="$FIXTURE_CACHE_ENV_VAR=$RUNTIME_ROOT/$FACTORY_LOCAL_REL/logs/fixtures-$$"
 fi
 
 factory_runtime env SIMPLETEST_DB="$SIMPLETEST_DB" SIMPLETEST_BASE_URL="$SIMPLETEST_BASE_URL" \
@@ -178,6 +187,11 @@ else
     /triggered [0-9]+ deprecation/ { print }
     /^(FAILURES!|ERRORS!|Tests:|Assertions:|Time:)/ { print }
   ' | grep -Ev '^#[0-9]+ .*/(vendor|web/core)/'
+  # No test result at all (missing file, bad option, fatal error before the first test): show
+  # the end of the raw log, which holds the cause.
+  if ! grep -qE '^(Tests:|OK \(|FAILURES!|ERRORS!)' "$RAW_LOG"; then
+    sed -e 's/\x1b\[[0-9;]*m//g' "$RAW_LOG" | grep -v '^\s*$' | tail -n 15
+  fi
   echo "FAIL ($STATUS) - full log: $RAW_LOG"
 fi
 

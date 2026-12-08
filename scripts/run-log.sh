@@ -10,6 +10,5 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
 
-STATE_DIR="${STATE_DIR:-.claude/state/orchestrating-epic-tickets}"
 export REPO_ROOT STATE_DIR FACTORY_ROOT
 exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/run-log.py" "$@"

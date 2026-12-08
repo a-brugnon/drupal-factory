@@ -1,58 +1,142 @@
 #!/bin/bash
-# Usage: jira.sh <TICKET> get|raw|transitions|assign|sprint|go <transition-id>|to <status-name>|create <payload.json>|link <payload.json>|unlink <link-id> (create, link, unlink: <TICKET> is ignored)
+# Usage: jira.sh <TICKET> <subcommand> [arg]
+#   get | raw | transitions | children | assign | sprint | go <transition-id> | to <status-name>
+#   create <payload.json> | link <payload.json> | unlink <link-id>   (for these three, <TICKET> is ignored)
+# children: the epic's children, one "KEY<TAB>STATUS<TAB>SUMMARY" line each, found as JIRA_EPIC_CHILDREN
+#   of the project profile says ("parent", or "link:<link type name>").
+# Exit: 0 ok, 2 usage, 3 refused (sprint: not exactly one active sprint or no scrum board),
+#       4 Jira answered an error (HTTP >= 400, message on stderr) or no transition leads to the status,
+#       5 credentials missing, 6 Jira unreachable.
 # No secret inside: JIRA_EMAIL and JIRA_API_TOKEN are read at runtime from the file named by JIRA_CREDENTIALS_FILE (project profile).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
-[ "$#" -ge 2 ] || { echo "usage: $0 <TICKET> get|raw|transitions|assign|sprint|go|to|create|link|unlink [arg]" >&2; exit 2; }
+
+usage() {
+  echo "usage: $0 <TICKET> get|raw|transitions|children|assign|sprint|go <id>|to <status>|create <file>|link <file>|unlink <id>" >&2
+  exit 2
+}
+[ "$#" -ge 2 ] || usage
+T="$1"; CMD="$2"; ARG="${3:-}"
+case "$CMD" in
+  get|raw|transitions|children|assign|sprint) ;;
+  go|to|unlink) [ -n "$ARG" ] || usage ;;
+  create|link) [ -f "$ARG" ] || { echo "ERROR: payload file '$ARG' not found" >&2; exit 2; } ;;
+  *) echo "ERROR: unknown subcommand '$CMD'" >&2; usage ;;
+esac
+command -v jq >/dev/null || { echo "ERROR: jq is required" >&2; exit 2; }
+
 if [ -z "${JIRA_CREDENTIALS_FILE:-}" ] || [ ! -f "$JIRA_CREDENTIALS_FILE" ]; then
   echo "ERROR: Jira credentials file '${JIRA_CREDENTIALS_FILE:-}' not found. Create it (chmod 600, outside the repository) with: export JIRA_EMAIL=... and export JIRA_API_TOKEN=..." >&2
   exit 5
 fi
 # shellcheck disable=SC1090
-. "$JIRA_CREDENTIALS_FILE"
+. <(tr -d '\r' < "$JIRA_CREDENTIALS_FILE")
 for V in JIRA_EMAIL JIRA_API_TOKEN JIRA_BASE_URL; do
   [ -n "${!V:-}" ] || { echo "ERROR: $V is not set (credentials file $JIRA_CREDENTIALS_FILE and project profile)." >&2; exit 5; }
 done
-T="$1"
-J() { curl -s -u "${JIRA_EMAIL}:${JIRA_API_TOKEN}" -H 'Content-Type: application/json' "$@"; }
-case "$2" in
- raw) J "$JIRA_BASE_URL/rest/api/3/issue/$T" ;;
- link) J -X POST -d @"$3" -w "%{http_code}\n" "$JIRA_BASE_URL/rest/api/3/issueLink" ;;
- unlink) J -X DELETE -w "%{http_code}\n" "$JIRA_BASE_URL/rest/api/3/issueLink/$3" ;;
- create) J -X POST -d @"$3" "$JIRA_BASE_URL/rest/api/3/issue" ;;
- get) J "$JIRA_BASE_URL/rest/api/3/issue/$T?fields=summary,status,description,issuelinks,assignee" ;;
- transitions) J "$JIRA_BASE_URL/rest/api/3/issue/$T/transitions" ;;
- assign) ME=$(J "$JIRA_BASE_URL/rest/api/3/myself" | grep -o '"accountId":"[^"]*"' | head -1 | cut -d'"' -f4)
-  J -X PUT -d "{\"accountId\":\"$ME\"}" -w "%{http_code}\n" "$JIRA_BASE_URL/rest/api/3/issue/$T/assignee" ;;
- sprint)
-  # Always resolve the CURRENT active sprint of the scrum board (never cache an id): refuse if 0 or >1.
-  B=$(J "$JIRA_BASE_URL/rest/agile/1.0/board?projectKeyOrId=$JIRA_PROJECT_KEY&type=scrum" | grep -o '"id":[0-9]*,"self"' | head -1 | grep -o '[0-9]*')
-  S=$(J "$JIRA_BASE_URL/rest/agile/1.0/board/$B/sprint?state=active")
-  N=$(printf '%s' "$S" | grep -o '"state":"active"' | wc -l)
-  if [ "$N" != "1" ]; then echo "ERROR: expected exactly 1 active sprint on board $B, found $N" >&2; exit 3; fi
-  SID=$(printf '%s' "$S" | grep -o '"id":[0-9]*' | head -1 | grep -o '[0-9]*')
-  SNAME=$(printf '%s' "$S" | grep -o '"name":"[^"]*"' | head -1)
-  CODE=$(J -X POST -d "{\"issues\":[\"$T\"]}" -o /dev/null -w "%{http_code}" "$JIRA_BASE_URL/rest/agile/1.0/sprint/$SID/issue")
-  echo "$T -> sprint $SID $SNAME (HTTP $CODE, expected 204)" ;;
- to)
-  # Walks the workflow of JIRA_STATUS_ORDER one transition at a time until <status-name> is reached.
-  ORDER="$JIRA_STATUS_ORDER"
-  STEPS=$(printf '%s' "$ORDER" | tr '|' '\n' | wc -l)
-  for _ in $(seq 1 "$STEPS"); do
-   CUR=$(J "$JIRA_BASE_URL/rest/api/3/issue/$T?fields=status" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['fields']['status']['name'])")
-   [ "$CUR" = "$3" ] && { echo "$T -> $CUR"; exit 0; }
-   TID=$(J "$JIRA_BASE_URL/rest/api/3/issue/$T/transitions" | python3 -I -c "
+JIRA_BASE_URL="${JIRA_BASE_URL%/}"
+
+# call METHOD PATH [curl args...]: sets BODY and CODE; exits 6 when Jira is unreachable and 4 on
+# an HTTP error, with the message on stderr. Never call it inside $(...): the globals would be lost.
+BODY=""
+CODE=""
+call() {
+  local method="$1" path="$2" out rc=0
+  shift 2
+  out=$(curl -sS -u "${JIRA_EMAIL}:${JIRA_API_TOKEN}" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json' -X "$method" "$@" -w '\n%{http_code}' "$JIRA_BASE_URL$path" 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "ERROR: Jira unreachable at $JIRA_BASE_URL (curl exit $rc)" >&2
+    exit 6
+  fi
+  CODE="${out##*$'\n'}"
+  BODY="${out%$'\n'*}"
+  [ "$BODY" = "$CODE" ] && BODY=""
+  if ! [ "$CODE" -lt 400 ] 2>/dev/null; then
+    echo "ERROR: Jira answered HTTP $CODE to $method $path: $(printf '%s' "$BODY" | head -c 500)" >&2
+    exit 4
+  fi
+}
+
+case "$CMD" in
+  raw)
+    call GET "/rest/api/3/issue/$T"
+    printf '%s\n' "$BODY" ;;
+  get)
+    call GET "/rest/api/3/issue/$T?fields=summary,status,description,issuelinks,assignee,parent,issuetype"
+    printf '%s\n' "$BODY" ;;
+  transitions)
+    call GET "/rest/api/3/issue/$T/transitions"
+    printf '%s\n' "$BODY" ;;
+  children)
+    case "$JIRA_EPIC_CHILDREN" in
+      parent)
+        JQL=$(jq -rn --arg v "parent = $T ORDER BY key" '$v|@uri')
+        call GET "/rest/api/3/search/jql?jql=$JQL&fields=summary,status&maxResults=100"
+        printf '%s' "$BODY" | jq -r '.issues[] | [.key, .fields.status.name, .fields.summary] | @tsv' ;;
+      link:?*)
+        call GET "/rest/api/3/issue/$T?fields=issuelinks"
+        printf '%s' "$BODY" | jq -r --arg type "${JIRA_EPIC_CHILDREN#link:}" \
+          '.fields.issuelinks[] | select(.type.name == $type and .outwardIssue != null) | .outwardIssue
+           | [.key, .fields.status.name, .fields.summary] | @tsv' ;;
+      *)
+        echo "ERROR: JIRA_EPIC_CHILDREN must be \"parent\" or \"link:<link type name>\", not '$JIRA_EPIC_CHILDREN'" >&2
+        exit 2 ;;
+    esac ;;
+  assign)
+    call GET "/rest/api/3/myself"
+    ME=$(printf '%s' "$BODY" | jq -r '.accountId // empty')
+    [ -n "$ME" ] || { echo "ERROR: no accountId in /rest/api/3/myself" >&2; exit 4; }
+    call PUT "/rest/api/3/issue/$T/assignee" -d "{\"accountId\":\"$ME\"}"
+    echo "$CODE" ;;
+  sprint)
+    # Always resolve the CURRENT active sprint of the scrum board (never cache an id): refuse if 0 or >1.
+    call GET "/rest/agile/1.0/board?projectKeyOrId=$JIRA_PROJECT_KEY&type=scrum"
+    B=$(printf '%s' "$BODY" | jq -r '.values[0].id // empty')
+    [ -n "$B" ] || { echo "ERROR: no scrum board for project $JIRA_PROJECT_KEY" >&2; exit 3; }
+    call GET "/rest/agile/1.0/board/$B/sprint?state=active"
+    N=$(printf '%s' "$BODY" | jq '[.values[] | select(.state == "active")] | length')
+    if [ "$N" != "1" ]; then echo "ERROR: expected exactly 1 active sprint on board $B, found $N" >&2; exit 3; fi
+    SID=$(printf '%s' "$BODY" | jq -r '[.values[] | select(.state == "active")][0].id')
+    SNAME=$(printf '%s' "$BODY" | jq -r '[.values[] | select(.state == "active")][0].name')
+    call POST "/rest/agile/1.0/sprint/$SID/issue" -d "{\"issues\":[\"$T\"]}"
+    echo "$T -> sprint $SID \"$SNAME\" (HTTP $CODE, expected 204)" ;;
+  to)
+    # Walks the workflow of JIRA_STATUS_ORDER one transition at a time until <status-name> is reached.
+    ORDER="$JIRA_STATUS_ORDER"
+    if ! printf '%s' "$ORDER" | tr '|' '\n' | grep -qxF "$ARG"; then
+      echo "ERROR: '$ARG' is not a status of JIRA_STATUS_ORDER ($ORDER)" >&2
+      exit 2
+    fi
+    STEPS=$(printf '%s' "$ORDER" | tr '|' '\n' | wc -l)
+    for _ in $(seq 0 "$STEPS"); do
+      call GET "/rest/api/3/issue/$T?fields=status"
+      CUR=$(printf '%s' "$BODY" | jq -r '.fields.status.name')
+      [ "$CUR" = "$ARG" ] && { echo "$T -> $CUR"; exit 0; }
+      call GET "/rest/api/3/issue/$T/transitions"
+      TID=$(printf '%s' "$BODY" | python3 -I -c "
 import json,sys
 order,target,cur=sys.argv[1].split('|'),sys.argv[2],sys.argv[3]
-ts=json.load(sys.stdin)['transitions']
+ts=json.load(sys.stdin).get('transitions',[])
 direct=[t for t in ts if t['to']['name']==target]
 if direct: print(direct[0]['id']); sys.exit()
-ahead=[t for t in ts if t['to']['name'] in order and cur in order and order.index(t['to']['name'])>order.index(cur) and order.index(t['to']['name'])<=order.index(target)]
+ahead=[t for t in ts if t['to']['name'] in order and cur in order and order.index(cur)<order.index(t['to']['name'])<=order.index(target)]
 ahead.sort(key=lambda t:-order.index(t['to']['name']))
-print(ahead[0]['id'] if ahead else '')" "$ORDER" "$3" "$CUR")
-   [ -z "$TID" ] && { echo "ERROR: no transition from '$CUR' towards '$3'" >&2; exit 4; }
-   J -X POST -d "{\"transition\":{\"id\":\"$TID\"}}" "$JIRA_BASE_URL/rest/api/3/issue/$T/transitions" >/dev/null
-  done
-  echo "ERROR: '$3' not reached" >&2; exit 4 ;;
- go) J -X POST -d "{\"transition\":{\"id\":\"$3\"}}" "$JIRA_BASE_URL/rest/api/3/issue/$T/transitions" ;;
+print(ahead[0]['id'] if ahead else '')" "$ORDER" "$ARG" "$CUR")
+      [ -n "$TID" ] || { echo "ERROR: no transition from '$CUR' towards '$ARG'" >&2; exit 4; }
+      call POST "/rest/api/3/issue/$T/transitions" -d "{\"transition\":{\"id\":\"$TID\"}}"
+    done
+    echo "ERROR: '$ARG' not reached" >&2; exit 4 ;;
+  go)
+    call POST "/rest/api/3/issue/$T/transitions" -d "{\"transition\":{\"id\":\"$ARG\"}}"
+    echo "$CODE" ;;
+  create)
+    call POST "/rest/api/3/issue" -d @"$ARG"
+    printf '%s\n' "$BODY" ;;
+  link)
+    call POST "/rest/api/3/issueLink" -d @"$ARG"
+    echo "$CODE" ;;
+  unlink)
+    call DELETE "/rest/api/3/issueLink/$ARG"
+    echo "$CODE" ;;
 esac

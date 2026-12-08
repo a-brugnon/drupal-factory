@@ -28,7 +28,7 @@ FIELDS = ("ticket", "phase", "agent", "slices", "level", "url", "branch")
 
 def runs_dir():
     repo = Path(os.environ["REPO_ROOT"])
-    state = Path(os.environ.get("STATE_DIR", ".claude/state/orchestrating-epic-tickets"))
+    state = Path(os.environ.get("STATE_DIR", ".drupal-factory/state"))
     return (state if state.is_absolute() else repo / state) / "runs"
 
 

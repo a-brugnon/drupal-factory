@@ -9,8 +9,8 @@ description: Use when a Jira ticket (or an epic / complex-evolution ticket and i
 
 ## Overview
 
-A Jira ticket, or an epic (the epic / complex-evolution issue type of the project, `Contain` links to
-child tickets) ticket by ticket, never in parallel, runs **autonomously**
+A Jira ticket, or an epic (the epic / complex-evolution issue type of the project, whose children
+`jira.sh <EPIC-ID> children` lists as `JIRA_EPIC_CHILDREN` says) ticket by ticket, never in parallel, runs **autonomously**
 (`references/autonomous-run.md`, decided by the project owner when adopting this workflow):
 the user's message naming the ticket is the charter. Each ticket goes through: branch → OpenSpec
 proposal (self-approved, audited) → implementation → reviews and fixes → archive, push, MR → digest.
@@ -25,7 +25,7 @@ with `**Read first:** references/<file>.md`. That read is mandatory: do not act 
 memory or from the one-line summary here, which only gives the skeleton. The detailed rules live
 in the reference, not in this file.
 
-The project profile `.claude/drupal-factory.env` supplies every project-owned fact (branches, Jira
+The project profile `.drupal-factory/profile.env` supplies every project-owned fact (branches, Jira
 statuses, runtime, directories); this skill refers to its values by variable name.
 
 Every subagent this skill spawns is briefed with **file paths to read**, not pasted-in content —
@@ -88,7 +88,7 @@ instead.
 
 ## Step 1 — Discover the real ticket graph
 
-Query Jira for the epic's `Contain` children. For each child, query its own `issuelinks` for
+List the epic's children with `jira.sh <EPIC-ID> children`. For each child, query its own `issuelinks` for
 `Blocks` (predecessor) relationships pointing at tickets *outside* the epic. For every candidate
 predecessor, check both:
 - its Jira status, **and**
@@ -168,7 +168,7 @@ agents and references cite.
     **Read first:** references/close-out.md (mandatory: do not act on this step from memory.)
     Archive the OpenSpec change (sync delta spec) → push → MR into the integration branch
     (`INTEGRATION_BRANCH`) → Jira status `JIRA_STATUS_CODE_REVIEW` → epic completion check (live
-    `Contain` children).
+    `jira.sh <EPIC-ID> children`).
 11. **Immediately after the MR** (same reference): state files final → `run-log.sh end <TICKET>` →
     **test report** (**Read first:** references/test-report.md) → **digest** (`autonomous-run.md`) → tell the user to run
     `/compact` → next ticket.
@@ -224,7 +224,7 @@ Trigger-only checklist; the rule behind each line is in the reference named at i
 - A shape-changing fix without `DOCS_MODULES_DIR`/`DOCS_ENDPOINTS_DIR`/OpenSpec updated to match (review).
 - Push + MR + Jira code-review transition before archiving the OpenSpec change and syncing its delta
   spec (close-out).
-- Skipping the live `Contain`-children epic-completion check (close-out).
+- Skipping the live epic-completion check on `jira.sh <EPIC-ID> children` (close-out).
 - Next branch without the `/compact` reminder  (close-out).
 - Progress lines or an objective block in the chat while `DASHBOARD` is `on`, or a stop for the user with no `awaiting-user` event first (dashboard).
 - A digest that lists the `User` checks instead of pointing to the test report, or no test report at all (close-out).

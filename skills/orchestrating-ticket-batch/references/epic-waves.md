@@ -17,7 +17,7 @@ single `config-sync` slice per wave), extended below.
    an unusable environment (a session started on native Windows must be restarted inside WSL; no
    browser MCP server reachable when the form review loop is used); on macOS and native Linux it prints
    warnings and never stops. Relay any STOP line to the user and wait before step 1.
-1. Ticket graph and order: base steps 1-2 unchanged (Contain children, unresolved `Blocks`
+1. Ticket graph and order: base steps 1-2 unchanged (the epic's children from `jira.sh <EPIC-ID> children`, unresolved `Blocks`
    predecessors, repo over Jira status). The order now only feeds the dependency graph.
 2. Branch: one branch named exactly the **epic ID**, from `MAIN_BRANCH`, or from the tip of an
    unresolved predecessor branch not yet in `MAIN_BRANCH`. Every ticket of the batch commits there, with
@@ -207,7 +207,7 @@ every subagent together, force several `/compact` and can exhaust a session usag
 
 The user reviews the delivered code and the digest, then hands over the feedback. That feedback is
 handled as **one follow-up review ticket** for the whole epic, not as fixes spread over the delivered
-tickets: created in Jira with the user's go (Contain the epic, blocked by the last ticket), planned and
+tickets: created in Jira with the user's go (a child of the epic as `JIRA_EPIC_CHILDREN` defines it, blocked by the last ticket), planned and
 run in this same mode, on the **same epic branch**, so the open MR updates in place.
 
 Every feedback item that states a general rule (not a one-off value) gets a task in that ticket to

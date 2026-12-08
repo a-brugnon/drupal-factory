@@ -22,3 +22,4 @@ their own; this file is never needed to apply one.
 - **Usage rows (usage-watch.md)**: unmeasured rows make the per-agent breakdown useless, so every row is filled as the agent returns.
 - **No `AskUserQuestion` (asking-questions.md)**: its clarify option gets in the way and a rejected batch loses the whole round.
 - **No worktree isolation (SKILL.md)**: a worktree has no Drupal runtime, `vendor/` or database of its own.
+- **Public surface validation, optional (propose.md)**: names and signatures discovered late, in review, cost renames and a large single developer pass; validating them once before implementation avoids that, at the price of one stop. It is on by default and switched off with `PUBLIC_SURFACE_VALIDATION="off"` for projects that prefer a fully autonomous run.

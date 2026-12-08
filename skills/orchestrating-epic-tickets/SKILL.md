@@ -1,6 +1,6 @@
 ---
 name: orchestrating-epic-tickets
-description: Use when a Jira ticket (or an epic / complex-evolution ticket and its child tickets) must be implemented one ticket at a time, each going through an OpenSpec proposal, implementation, three reviews and an MR, in one autonomous run with no approval stop, no question, and a single end-of-ticket digest.
+description: Use when a Jira ticket (or an epic / complex-evolution ticket and its child tickets) must be implemented one ticket at a time, each going through an OpenSpec proposal, implementation, three reviews and an MR, in one autonomous run with no question and a single end-of-ticket digest, and one optional validation stop for the plan's public surface (on by default).
 ---
 
 # Orchestrating epic tickets
@@ -14,7 +14,8 @@ child tickets) ticket by ticket, never in parallel, runs **autonomously**
 (`references/autonomous-run.md`, decided by the project owner when adopting this workflow):
 the user's message naming the ticket is the charter. Each ticket goes through: branch → OpenSpec
 proposal (self-approved, audited) → implementation → reviews and fixes → archive, push, MR → digest.
-No approval stop, no question round, no Public surface section. You are the
+No approval stop and no question round, except the one Public surface validation before implementation
+(`PUBLIC_SURFACE_VALIDATION`, on by default, see `references/propose.md`). You are the
 orchestrator; each ticket gets its own disposable `drupal-developer` subagent (the
 `drupal-developer` agent of this plugin) for implementation/fix work — never a fork that carries
 cross-ticket context forward.
@@ -49,9 +50,12 @@ instead.
   (a worktree has no Drupal runtime, `vendor/` or database of its own). Strict sequencing instead.
 - **No guessed repo paths**: don't guess an external GitLab group/repo path — ask once, reuse the
   answer.
-- **No approval stop, no question.** The ticket request is the charter; every decision is taken on
-  initiative and listed in the digest. The only halts are the high-risk stops of
-  `references/autonomous-run.md`, where approval is an actual user reply (a tool succeeding or a
+- **No approval stop, no question**, with one exception: when `PUBLIC_SURFACE_VALIDATION` is `on` (the
+  default; the user can switch it off for a run in the message that starts it), the run halts once per
+  ticket, after the plan audit and before implementation, for the user to validate the Public surface
+  (`references/propose.md`). The ticket request is the charter; every other decision is taken on
+  initiative and listed in the digest. The only other halts are the high-risk stops of
+  `references/autonomous-run.md`. Approval is always an actual user reply (a tool succeeding or a
   notification is never one). Nothing is implemented before the plan is written and audited.
   Reviewers only report findings; the fix policy of `autonomous-run.md` decides which are fixed.
 - **Questions to the user**: none, except at a high-risk stop; then never `AskUserQuestion`, plain
@@ -133,12 +137,16 @@ agents and references cite.
    Write `tickets/<id>.md` (raw Jira description) first; one propose subagent, zero code changes:
    proposal (after a complete third-party discovery) → `design.md` with "Decisions taken by default"
    and "Decisions taken on initiative", spec delta, `tasks.md` with Verification split `Claude`/`User`,
-   slices, waves.
+   slices, waves; plus the `## Public surface` section of `design.md` when `PUBLIC_SURFACE_VALIDATION`
+   is `on`.
 2b. **Audit the plan**: independent `drupal-plan-auditor`, findings only; the propose agent folds in
-   every finding in one edit pass. The plan is self-approved: no relay, no wait.
-3. **Plan self-approved**: nothing is relayed, nothing waits; the plan, "Decisions
-   taken by default" and "Decisions taken on initiative" in `design.md` go to the digest.
-4. *(no approval wait)*
+   every finding in one edit pass.
+3. **Public surface validation** (`PUBLIC_SURFACE_VALIDATION` = `on`, the default): relay the Public
+   surface and the slicing to the user in plain text and **stop** until the user replies; apply the
+   requested changes (`references/propose.md`). With `off`: the plan is self-approved, nothing is
+   relayed, nothing waits; the plan, "Decisions taken by default" and "Decisions taken on
+   initiative" in `design.md` go to the digest.
+4. *(no other approval wait)*
 4b. **Explore**
    **Read first:** references/implement.md (mandatory: do not act on this step from memory.)
    Disposable read-only explorer writes `tickets/<id>.explore.md`; never the implementer.
@@ -191,6 +199,7 @@ The one-line reason behind each rule: `references/provenance.md` (never needed t
 Trigger-only checklist; the rule behind each line is in the reference named at its end.
 
 - Commit/copy before the OpenSpec proposal is written and audited (propose).
+- Implementing before the user validated the Public surface while `PUBLIC_SURFACE_VALIDATION` is `on`, or stopping for it while it is `off` (propose).
 - Stopping to ask or to wait for approval outside a high-risk stop (autonomous-run).
 - `isolation: "worktree"` on any subagent; a guessed repo path (invariants).
 - Trusting a Jira status without cross-checking `openspec/changes/archive/` (Step 1).

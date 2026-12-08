@@ -3,8 +3,9 @@
 A ticket runs like a batch of one: the user's message naming the ticket is the **charter**. It
 authorises, without any further approval: the branch, Jira transitions, the plan, implementation,
 commits, fixes, archive of the OpenSpec change, push and one merge request into the integration
-branch (`INTEGRATION_BRANCH`). The only stops are the high-risk ones below; the only report is the
-end-of-ticket digest. Reason: the plan-approval, review and close-out stops and the question rounds
+branch (`INTEGRATION_BRANCH`). The only stops are the high-risk ones below and, when
+`PUBLIC_SURFACE_VALIDATION` is `on` (the default), the single validation of the Public surface before
+implementation (`propose.md`); the only report is the end-of-ticket digest. Reason: the plan-approval, review and close-out stops and the question rounds
 cost more wall time than the decisions they protected, and `orchestrating-ticket-batch` already ran
 without them.
 
@@ -56,13 +57,15 @@ a ticket's worth of work.
 
 ## Plan audit
 
-The plan is self-approved but still audited: one `drupal-plan-auditor`, then the propose agent
-(resumed) folds in every finding in one edit pass (mechanical or judgment), recording judgment ones
-under "Decisions taken on initiative". No relay, no wait.
+The plan is audited by one `drupal-plan-auditor`, then the propose agent (resumed) folds in every
+finding in one edit pass (mechanical or judgment), recording judgment ones under "Decisions taken on
+initiative". No relay, no wait for the audit itself. The plan is self-approved, except for its Public
+surface when `PUBLIC_SURFACE_VALIDATION` is `on`: that one validation is an actual user reply, asked
+after the audit (`propose.md`).
 
 ## End-of-ticket digest (single message)
 
-In this order: (1) what was delivered: branch, MR link, Jira state, commits; (2) every decision taken
+In this order: (1) what was delivered: branch, MR link, Jira state, commits, and the Public surface as validated by the user (with the names the user changed) when the validation was on; (2) every decision taken
 on initiative and by default, one line each with its risk level, Medium first; (3) every precedent
 applied, with its source; (4) every Jira deviation; (5) findings not fixed; (6) per-agent usage
 (`usage-watch.md`); (7) the `User` back-office checks with the test dataset (mentioned first) and

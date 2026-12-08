@@ -15,7 +15,7 @@ Initialize the drupal-factory plugin in the current project. Work in the project
    - recent commit subjects and branch names for the ticket key shape (`TICKET_KEY_REGEX`).
    Replace the template's placeholder values with what you found. Leave nothing at its placeholder value silently: list every value you could not determine.
 
-3. **Ask the user, in one question round, for what only they know**: the Jira base URL, the Jira project key, the workflow status names in order (`JIRA_STATUS_ORDER`, `JIRA_STATUS_IN_PROGRESS`, `JIRA_STATUS_CODE_REVIEW`), and the project's commit message format and branch naming if the project has no CLAUDE.md yet. Write the answers into the profile.
+3. **Ask the user, in one question round, for what only they know**: the Jira base URL, the Jira project key, the workflow status names in order (`JIRA_STATUS_ORDER`, `JIRA_STATUS_IN_PROGRESS`, `JIRA_STATUS_CODE_REVIEW`), whether to keep the Public surface validation of the epic orchestrator on (`PUBLIC_SURFACE_VALIDATION`, default `on`: the run stops once per ticket for you to validate the names and signatures before implementation) or switch it off, and the project's commit message format and branch naming if the project has no CLAUDE.md yet. Write the answers into the profile.
 
 4. **CLAUDE.md.** If the project has no `CLAUDE.md`, create it from `${CLAUDE_PLUGIN_ROOT}/templates/CLAUDE.snippet.md`, adapted with the answers of step 3. If it has one, show which parts of the snippet it lacks (ticket and branch rules, commit format, documentation rules) and ask before appending them. Never rewrite existing rules.
 

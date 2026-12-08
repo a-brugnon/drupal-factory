@@ -68,6 +68,12 @@ plan you're auditing.
   npm, drush, the Drupal runtime) behaves must quote the scratch trial (command and result) in `design.md`; flag
   every such claim that is asserted without one (an untested toolchain claim costs a developer restart). When the plan borrows a setup from a reference
   project, flag it if only fragments of that project's config seem to have been read.
+- **Public surface (only when `design.md` has a `## Public surface` section)**: every class, method,
+  service id, route, permission, hook, config key or Drush command named in `tasks.md`, the spec delta or
+  the docs tasks appears in the surface, and every surface entry is used by a task; method signatures are
+  typed; names follow the naming good-practices topic file; no name collides with an existing one (grep
+  the code base for each new class, service id, route and permission). When the section is absent, do not
+  flag its absence: the project may have switched the validation off.
 - **Slicing**: names in `design.md`/`tasks.md` follow the `naming-and-code-organization.md` good-practices topic file
   (action prefix on every method except direct property accessors); `tasks.md` is grouped into as
   many independently committable slices as the ticket warrants, with the interfaces each depends on

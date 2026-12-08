@@ -131,7 +131,8 @@ Each planned PHPUnit test in `tasks.md` carries one line: `catches: <the silent 
 `tasks.md` is grouped into **slices**, as many as the ticket warrants (a small ticket may be a
 single slice), each independently committable and cut along the ticket's own module or service
 boundaries, with the tasks of each slice and the interfaces it depends on named (a class, method or
-route a slice needs from another is named in `tasks.md`; there is no separate Public surface section,
+route a slice needs from another is named in `tasks.md`; the full list of names is the Public surface
+section below when it is enabled,
 names follow `GOOD_PRACTICES_DIR/naming-and-code-organization.md`). Each slice header states three
 things separately:
 - **Code depends on**: a slice whose code or tests import, extend or need the files/classes/services
@@ -144,6 +145,37 @@ things separately:
 
 The plan also lists the **waves**: the groups of slices with no code dependency on each other that
 step 5 may run concurrently (see `implement.md`).
+
+### Public surface (when `PUBLIC_SURFACE_VALIDATION` is `on`)
+
+Read `PUBLIC_SURFACE_VALIDATION` in the project profile (default `on` when unset). A user instruction
+in the message that starts the run ("without public surface") overrides it for that run; record the
+effective value in `standing-rules.md`. When it is `off`, skip this whole subsection.
+
+When it is `on`, `design.md` gets a `## Public surface` section, written **once, after the design
+decisions are settled**, listing every name the ticket introduces or changes that another slice, the
+front end, another module or an editor will see: classes and interfaces (fully qualified), public
+method signatures with types, service ids, plugin ids, routes (path, method, permission or
+authentication), permissions, hooks and events, config object and key names, entity and field
+machine names, Drush commands. One line each, grouped by slice, each name following
+`GOOD_PRACTICES_DIR/naming-and-code-organization.md` and the project's naming rules. `tasks.md` then
+uses exactly these names; a name that appears in `tasks.md` and not in the surface, or the reverse, is
+a plan defect.
+
+**The validation stop** comes after the plan audit has been folded in (step 2b), never before:
+1. Post, in plain text, the Public surface and the slice list (name, one-line scope, code
+   dependencies), then the question: validate, or list the names to change. Offer the choices lettered
+   with "(Recommended)" first, as in `asking-questions.md`.
+2. Update `INDEX.md` (Plan: `awaiting surface validation`) and `tickets/<id>.md`, then **stop**. Do
+   not start the explorer, a developer or any other step until the user replies.
+3. On a validation, record it in `tickets/<id>.md` and `design.md` ("Public surface validated by the
+   user") and continue to step 4b.
+4. On requested changes, the propose subagent (resumed) updates `design.md`, `tasks.md` and the spec
+   delta in one targeted edit pass; re-run the plan auditor only when the change touches slices,
+   dependencies or the documentation tasks. Post the updated surface in the same format and ask for
+   validation once more. Never implement a name the user has not validated.
+5. Names the user imposes are binding: they are never reopened by a later agent, only listed in the
+   digest.
 
 ## Step 2b — Audit the plan
 
@@ -158,12 +190,15 @@ Code/Verification/Exclusive-resources lines or the waves list, a "Code depends o
 only a closing check and so needlessly serializes slices, a plan decision that depends on toolchain
 behavior without a recorded scratch trial). It only reports findings (report file + one verdict
 line, `autonomous-run.md`) — it never edits `tasks.md`/`design.md` itself. All findings are folded
-as above.
+as above. When the plan has a `## Public surface` section, the auditor also checks it (names
+consistent with `tasks.md`, good-practices naming, typed signatures, no name missing).
 
-## Step 3 — Plan self-approved
+## Step 3 — Plan approval
 
-No relay and no stop: once the findings are folded and `openspec validate` passes, post one progress
-line (plan ready, slices, waves) and go to the explore step. The plan, the verification split, the
+With `PUBLIC_SURFACE_VALIDATION` = `on`: once the findings are folded and `openspec validate` passes,
+run the validation stop of the Public surface subsection above; the plan is then approved and the run
+goes to the explore step. With `off`: the plan is self-approved, no relay and no stop: post one
+progress line (plan ready, slices, waves) and go to the explore step. The plan, the verification split, the
 test-data slice and every decision reach the user in the digest, where each decision is listed in
 full (point, choice, main alternative), never summarised or pointed to `design.md`.
 

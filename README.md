@@ -87,6 +87,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-fac
 | `DOCS_DIR`, `DOCS_MODULES_DIR`, `DOCS_ENDPOINTS_DIR`, `DOCS_ADR_DIR` | Project documentation locations. |
 | `GOOD_PRACTICES_DIR` | Project-specific good practices, complementing the plugin's baseline. |
 | `STATE_DIR` | Orchestrator state directory (local, never committed). |
+| `PUBLIC_SURFACE_VALIDATION` | `on` (default) or `off`. `orchestrating-epic-tickets` only. `on`: the plan lists the names and signatures it introduces (Public surface) and the run stops once, before implementation, for you to validate them. `off`: the plan is self-approved and the run has no such stop. A user message can override it for one run. |
 
 ### Jira credentials
 

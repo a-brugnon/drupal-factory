@@ -74,6 +74,9 @@ attention:
 | Spec review | `not started` / `in progress` / `done` / `KO` |
 | Doc review | `not started` / `in progress` / `done` / `KO` |
 
+While a ticket waits for the Public surface validation (`propose.md`), its `Dev` column reads
+`not started` and its one-line status in `INDEX.md` reads `awaiting surface validation`.
+
 `KO` means that reviewer reported findings not yet resolved — distinct from `in progress` (the
 reviewer hasn't finished yet) and from `done` (reviewer ran and reported no unresolved
 findings). A ticket is only ready for the final approval-to-move-on stop once all four columns

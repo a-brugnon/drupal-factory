@@ -77,6 +77,10 @@ shared UI module.
    takes the editor's interface language; `path_alias` uses `und`), what the hidden/selectable
    `langcode` widget does, the drift guard test, and importers outside the interface (which pin the
    langcode explicitly).
+11. **[Back-office UX: Gin and Navigation](back-office-gin-navigation.md)** — how the Gin admin theme
+   lays out an edit page (main column, sticky actions, meta sidebar, tabs, dark mode, CSS custom
+   properties), what the core Navigation sidebar changes, and the order of levers for a design brief.
+   Read by the `drupal-backoffice-designer` agent.
 
 When a change introduces a new convention, add it to the topic file it fits best (creating a new
 topic file only once an existing one would otherwise grow past a few unrelated concerns) — this

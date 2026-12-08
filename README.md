@@ -59,7 +59,7 @@ Local test without installing: `claude --plugin-dir <path-to-drupal-factory>`
 In the plugin:
 
 - `skills/`: `orchestrating-epic-tickets` (one ticket at a time, from proposal to MR, one autonomous run) and `orchestrating-ticket-batch` (a batch of tickets planned in parallel and built in waves on one branch, one MR).
-- `agents/`: `drupal-developer`, `drupal-code-reviewer`, `drupal-spec-compliance-reviewer`, `drupal-documentation-reviewer`, `drupal-plan-auditor`, `orchestrator-optimizer`.
+- `agents/`: `drupal-developer`, `drupal-code-reviewer`, `drupal-spec-compliance-reviewer`, `drupal-documentation-reviewer`, `drupal-plan-auditor`, `drupal-backoffice-contributor`, `drupal-backoffice-designer`, `orchestrator-optimizer`.
 - `good-practices/`: baseline Drupal coding conventions (index in `good-practices/README.md`).
 - `commands/`: `/drupal-factory:init` (project initializer), `/drupal-factory:dashboard` (start, stop, status), `/drupal-factory:test-report <id>`.
 - `scripts/`: Jira client, Drush and PHPUnit runners, preflight, ticket-start sync, MR opener, test-scope helpers, run log, `init-project.sh` and `check-docs.sh`; the dashboard (`dashboard.sh`, `emit-event.sh`, `dashboard.py`, pages in `dashboard/`).
@@ -100,6 +100,7 @@ Nothing of the plugin lives under `.claude/`: Claude Code treats that directory 
 | `DRUSH_BIN` | Drush binary, as seen from the runtime. |
 | `RUNTIME_ROOT` | Repository root as seen from inside the runtime (ignored when `RUNTIME_EXEC` is empty). |
 | `LOCAL_SITE_URL`, `LOGIN_PATH` | Local site URL and login path, probed by preflight and used by the browser review loop. |
+| `FORM_REVIEW_AGENT`, `FORM_DESIGN_AGENT` | Agents of the batch's back-office form review loop: a developer improves an edit page, a novice contributor judges it in the browser, a designer turns each report into the next developer brief (max 5 rounds). Defaults are the plugin's agents; empty `FORM_REVIEW_AGENT` skips the loop, empty `FORM_DESIGN_AGENT` skips the design step. |
 | `CUSTOM_MODULES_DIR` | Directory of the custom modules. |
 | `CONFIG_SYNC_DIR` | Configuration sync directory. |
 | `RECIPES_DIR` | Recipes directory (skipped when absent). |
@@ -123,7 +124,7 @@ The file named by `JIRA_CREDENTIALS_FILE` is sourced by `jira.sh`. Keep it outsi
 ## Prerequisites
 
 - A Drupal runtime reachable through `RUNTIME_EXEC` (DDEV, or any wrapper; empty for a host PHP).
-- The test tools in the project, with `drupal/core-dev` on the same minor version as `drupal/core` (otherwise Composer can pick an older core-dev and the wrong PHPUnit, and no test runs): for Drupal 11.4, `composer require --dev "drupal/core-dev:11.4.*"`, then `composer require --dev brianium/paratest` without `-W` (paratest runs the parallel and whole-suite test runs). And a root `phpunit.xml` (`init-project.sh` creates it).
+- The test tools in the project, with `drupal/core-dev` on the same minor version as `drupal/core` (otherwise Composer can pick an older core-dev and the wrong PHPUnit, and no test runs): for Drupal 11.4, `composer require --dev "drupal/core-dev:11.4.*" -W` first (the pinned version keeps `-W` from downgrading it; without `-W` it fails on a fresh project), then `composer require --dev brianium/paratest` without `-W` (paratest runs the parallel and whole-suite test runs). In the other order, paratest brings a PHPUnit that core-dev then refuses. And a root `phpunit.xml` (`init-project.sh` creates it).
 - The OpenSpec CLI (`npm install -g @fission-ai/openspec`) and the project's `openspec/` directory (`init-project.sh` creates it).
 - `git`, `jq`, `curl`, `python3`.
 - **GitLab** as the git server: the merge request is opened by the push itself (GitLab push options, `scripts/push-and-open-mr.sh`). Another server refuses the push options; open the merge request by hand there.

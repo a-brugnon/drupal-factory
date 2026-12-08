@@ -16,7 +16,7 @@ only, state directory kept current, credentials rules, `Claude`-owned vs `User`-
 worktree isolation.
 
 When the batch contains "edit-form display review" tickets, also read `references/form-review-loop.md`:
-those tickets get a bounded developer/contributor loop (5 rounds maximum) before the reviews, when the
+those tickets get a bounded designer/developer/contributor loop (5 rounds maximum) before the reviews, when the
 project provides a back-office reviewer agent.
 
 Knowledge base: the project's batch knowledge base (`KNOWLEDGE_BASE_DIR`, for example
@@ -48,7 +48,7 @@ transition of every ticket to the code-review status (`JIRA_STATUS_CODE_REVIEW`,
 | Step 11 STOP #4 | No stop. Run log: one run, `run-log.sh start <EPIC-ID>` at batch start and `run-log.sh end <EPIC-ID>` at batch end (summary path in the digest), never per ticket. No coach, no process analyst. |
 | `User`-tagged checks | Not run, not waited for. Collected per ticket (with the test dataset when needed) into the one test report of the batch (`epic-waves.md` Phase 5), to be done once the whole batch is finished; the digest only points to it. |
 | Progress reporting | Dashboard events per ticket and per wave when `DASHBOARD` is not `off` (`epic-waves.md`, Orchestrator reporting). |
-| Edit-form display review tickets | After the ticket's last verified wave and before the Phase 4 reviews, run the developer/contributor loop of `references/form-review-loop.md` in loop waves (max 5 rounds, contributor passes serial, no field group change), when the project provides a back-office reviewer agent. No stop; a ticket without `OK` at round 5 is "to arbitrate" in the digest. Without that agent, the loop is skipped and listed as a `User` check. |
+| Edit-form display review tickets | After the ticket's last verified wave and before the Phase 4 reviews, run the designer/developer/contributor loop of `references/form-review-loop.md` in loop waves (max 5 rounds, contributor passes serial, no field group change), when the project provides a back-office reviewer agent. No stop; a ticket without `OK` at round 5 is "to arbitrate" in the digest. Without that agent, the loop is skipped and listed as a `User` check. |
 
 Feedback the user sends after the digest (back-office check failures, code review) goes into one
 follow-up review ticket on the epic branch, and every general rule it states is written into the

@@ -148,7 +148,7 @@ Verification table names which is which.
 
 ### Form review loop
 
-For an "edit-form display review" ticket, once its last wave is verified, the developer/contributor
+For an "edit-form display review" ticket, once its last wave is verified, the designer/developer/contributor
 loop of `form-review-loop.md` runs before Phase 4 (only when the project provides a back-office
 reviewer agent). Loops run as **loop waves** between code waves: the developer passes of every ready
 loop ticket are written in parallel, one live step applies them, then the contributor passes run one

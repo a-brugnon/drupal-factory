@@ -1,15 +1,19 @@
 # Form review loop
 
 Applies only to tickets of a batch that are "edit-form display review" tickets, and only when the project
-provides a back-office reviewer agent (named by the project's CLAUDE.md, or by `FORM_REVIEW_AGENT` in the
-profile). Without such an agent, skip the whole loop: the ticket follows the batch process unchanged and
-the review is listed as a `User` check in the digest. Other tickets follow the batch process unchanged.
+provides a back-office reviewer agent (`FORM_REVIEW_AGENT` in the profile, `drupal-factory:drupal-backoffice-contributor`
+by default; the project's CLAUDE.md may name another). When `FORM_REVIEW_AGENT` is empty, skip the whole
+loop: the ticket follows the batch process unchanged and the review is listed as a `User` check in the
+digest. Other tickets follow the batch process unchanged.
 
-Below, "the contributor" is that reviewer agent.
+Below, "the contributor" is that reviewer agent and "the designer" is `FORM_DESIGN_AGENT`
+(`drupal-factory:drupal-backoffice-designer` by default; empty = no design step, the developer reads the
+contributor report directly).
 
-Goal: a contributor understands the edit page of a content type without any user documentation. A
-developer improves the page, a novice contributor agent judges it in the real back office, and the
-loop stops at the first `OK`, after 5 rounds at most.
+Goal: a contributor understands the edit page of a content type without any user documentation. Three
+specialised agents share the work: the developer improves the page, the novice contributor agent judges
+it in the real back office, and the designer turns each contributor report into the brief of the next
+developer pass. The loop stops at the first `OK`, after 5 rounds at most.
 
 ## Detection
 
@@ -26,7 +30,9 @@ round.
 
 ## Round
 
-One round is one `drupal-developer` pass followed by one contributor pass.
+One round is one `drupal-developer` pass followed by one contributor pass. From round 2, a designer pass
+runs first (it needs the previous contributor report): designer, developer, contributor. Round 1 has no
+designer pass: the developer starts from the ticket and the knowledge base.
 
 Before round 1, the ticket's code and config slices are verified (`epic-waves.md` Phase 3). Then:
 - create the local test data the scenario needs (taxonomy terms, referenced entities) and list it in
@@ -41,7 +47,18 @@ Before round 1, the ticket's code and config slices are verified (`epic-waves.md
   the Drupal runtime's `drush uli --name=<account> --uri=<LOCAL_SITE_URL> <edit page path>`, because a
   link works once; pass it in the brief and never repeat it elsewhere.
 
+Designer brief, from round 2: the ticket's scenario, the plugin's `good-practices/` directory (it holds
+`back-office-gin-navigation.md`), the **absolute** path of the previous contributor
+report, the form-display configuration files of the ticket's bundle, the project's CLAUDE.md and the
+knowledge base's form-display file when it exists, and the **absolute** path of the design brief,
+`<state-dir>/reviews/<ticket>.form-design-r<n>.md` (a path that does not exist yet; `-retry<k>` on a
+rerun). Nothing else: no code, no diff. The designer reads, decides and writes its brief only; it never
+edits config or code and never touches field groups or tabs.
+
 Developer brief, each round:
+- from round 2 with a designer, implement the `change` rows of the design brief, in the order given, and
+  do not implement the rows it rejected or deferred; without a designer, work from the contributor report
+  as below;
 - improve the edit page of the ticket's content type, reading the knowledge base's form-display file
   first when the project has one, using any lever that makes the page clearer: widgets, help texts,
   field order, several fields on one line, colour treatments, creating a referenced entity inline, a
@@ -74,16 +91,20 @@ quoted verbatim in every brief:
 
 A loop wave groups every loop ticket ready at that point (last code wave verified, previous round
 reported):
-1. **Write**: one `drupal-developer` per ticket, all in one message, developer brief above (no drush).
+1. **Design** (round 2 onwards, when a designer is set): one designer per ticket, all in one message
+   (read-only, no shared state). A brief that says `CHANGES: 0` while the contributor reported a
+   `MISUNDERSTANDING` is sent back once to the same designer; if it repeats, the developer works from the
+   contributor report directly.
+2. **Write**: one `drupal-developer` per ticket, all in one message, developer brief above (no drush).
    Two loop tickets on the same bundle or the same form-display file go to one agent.
-2. **Live step**: one agent runs `drush cr`, `cim` when config changed, a clean `config:status`, the
+3. **Live step**: one agent runs `drush cr`, `cim` when config changed, a clean `config:status`, the
    test data of the tickets entering round 1 (with a sample image file when a scenario uploads a
    photo; its absolute path goes in the contributor brief), and one fresh `drush uli` per contributor
    pass. When
    `cim` fails, it reverts the wave's config one ticket at a time to find the culprit (`epic-waves.md`
    `config-write` rule) and hands that ticket back to its developer.
-3. **Contributor passes**, one after another (shared browser), one per ticket.
-4. Tickets still `NOT-OK` join the next loop wave for their next round; the round count stays per ticket.
+4. **Contributor passes**, one after another (shared browser), one per ticket.
+5. Tickets still `NOT-OK` join the next loop wave for their next round; the round count stays per ticket.
 
 Rules:
 - Contributor passes are serial and never run alongside a code wave, a wave verifier or a test agent
@@ -117,7 +138,9 @@ one developer fix, without a new round count, then the review chain resumes.
   lines, never from memory.
 - Each contributor report is `reviews/<ticket>.form-review-r<n>.md`; the hand-back is one line
   (`VERDICT: <OK|NOT-OK> — <n> misunderstandings, <m> suggestions — <path>`), per rule I-1.
-- The last developer report carries the list of rejected or out-of-scope suggestions.
+- The last developer report carries the list of rejected or out-of-scope suggestions; with a designer, the
+  last design brief carries them (`reviews/<ticket>.form-design-r<n>.md`, hand-back one line
+  `CHANGES: <n> — <rejected> rejected — <path>`).
 - The end-of-batch digest lists, per ticket: rounds used, final verdict, "to arbitrate" tickets with the
   remaining misunderstandings, the rejected suggestions, the "not fixable under the field-group
   freeze" items, the test data, and the tickets flagged by detection.

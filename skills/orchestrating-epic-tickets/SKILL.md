@@ -80,6 +80,9 @@ instead.
   completion notification. Never `pgrep -f <script>` / `sleep` loops: `pgrep -f` matches the waiting shell's own
   command line, so the loop never ends.
 - The run log (`${CLAUDE_PLUGIN_ROOT}/scripts/run-log.sh`) is started at step 1 and ended only at step 11.
+- **Progress goes to the dashboard, not to the chat** (`DASHBOARD`, on by default): write an event at every
+  status or phase change (`references/dashboard.md`); the conversation keeps only the stops that need the
+  user, the digest and answers.
 - The digest (step 11) is the only report; the `/compact` reminder follows it, the next ticket of an
   epic starts right after the digest.
 
@@ -131,7 +134,8 @@ agents and references cite.
    HEAD unless the user names a base) → Jira status `JIRA_STATUS_IN_PROGRESS` → assign to the user →
    current sprint → `run-log.sh start <TICKET>` → local Drupal sync
    (`ticket-start-sync.sh`, relay its STOP on a dirty `CONFIG_SYNC_DIR`) → post the ticket's
-   objective in a few lines and carry on.
+   `queued` dashboard event (the ticket's title and branch; when `DASHBOARD` is `off`, post its objective
+   in a few lines instead) and carry on.
 2. **Propose**
    **Read first:** references/propose.md (mandatory: do not act on this step from memory.)
    Write `tickets/<id>.md` (raw Jira description) first; one propose subagent, zero code changes:
@@ -166,8 +170,15 @@ agents and references cite.
     (`INTEGRATION_BRANCH`) → Jira status `JIRA_STATUS_CODE_REVIEW` → epic completion check (live
     `Contain` children).
 11. **Immediately after the MR** (same reference): state files final → `run-log.sh end <TICKET>` →
-    **digest** (`autonomous-run.md`) → tell the user to run
+    **test report** (**Read first:** references/test-report.md) → **digest** (`autonomous-run.md`) → tell the user to run
     `/compact` → next ticket.
+
+## Dashboard (progress without chat)
+
+**Read first:** references/dashboard.md (mandatory: do not act on this step from memory.)
+
+Start it once per run (`dashboard.sh start`), give the user the URL once, then emit one event per status
+or phase change. Waiting for the user is an `awaiting-user` event, written before the stop message.
 
 ## Usage watch (every time a subagent returns)
 
@@ -215,6 +226,8 @@ Trigger-only checklist; the rule behind each line is in the reference named at i
   spec (close-out).
 - Skipping the live `Contain`-children epic-completion check (close-out).
 - Next branch without the `/compact` reminder  (close-out).
+- Progress lines or an objective block in the chat while `DASHBOARD` is `on`, or a stop for the user with no `awaiting-user` event first (dashboard).
+- A digest that lists the `User` checks instead of pointing to the test report, or no test report at all (close-out).
 - Doing a `User`-tagged verification yourself (implement).
 - Implementation subagent without the step 4b explorer first (implement).
 - `phpunit`/`drush` called directly, or anything broader than a `--filter`-scoped test, even
@@ -230,7 +243,7 @@ Trigger-only checklist; the rule behind each line is in the reference named at i
   re-review that only re-checks the just-fixed symptom (propose, review).
 - A question or design decision about a contrib module/library with no file:line "Discovery"
   entry (propose).
-- A digest without every deferred finding and every initiative decision (autonomous-run).
+- A digest without every deferred finding, and without every initiative decision either in it or in the test report it points to (autonomous-run).
 - Relaying an infra/user decision into a subagent's prompt without first recording it in
   `tickets/<id>.md` (state-directory).
 - A plan for a ticket touching a `protected: true` GitLab CI/CD variable with no `tasks.md`

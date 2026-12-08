@@ -27,7 +27,7 @@ and listed in the digest; it is not a stop.
 
 ## High-risk stops (the only reasons to halt)
 
-Write the state, report to the user with the options, wait, when:
+Write the state, emit the `awaiting-user` dashboard event (`dashboard.md`), report to the user with the options, wait, when:
 - a change risks irreversible data loss (database content, existing nodes/terms/media, uuids of
   existing config) or needs a destructive git/DB operation;
 - a security finding of high or critical severity;
@@ -66,10 +66,12 @@ after the audit (`propose.md`).
 ## End-of-ticket digest (single message)
 
 In this order: (1) what was delivered: branch, MR link, Jira state, commits, and the Public surface as validated by the user (with the names the user changed) when the validation was on; (2) every decision taken
-on initiative and by default, one line each with its risk level, Medium first; (3) every precedent
+on initiative and by default, one line each with its risk level, Medium first (with `DASHBOARD` on, only
+the Medium and High ones: all of them, in full, are in section 3 of the test report); (3) every precedent
 applied, with its source; (4) every Jira deviation; (5) findings not fixed; (6) per-agent usage
-(`usage-watch.md`); (7) the `User` back-office checks with the test dataset (mentioned first) and
-expected results, to do once the ticket is delivered.
+(`usage-watch.md`); (7) the path of the test report (`references/test-report.md`), which holds the `User` back-office checks
+with the test dataset (mentioned first) and the expected results, to do once the ticket is delivered;
+add its `/report?run=<RUN-ID>` link when the dashboard runs.
 
 Feedback the user sends after the digest goes into the same ticket's branch as a new round of
 tasks (the project's CLAUDE.md rule on mid-ticket feedback, minus the approval stop), and every
@@ -82,5 +84,6 @@ Every plan, review, verify and docs agent writes its full report to a file in th
 lines, verdict first, then only what the orchestrator must act on (a decision, a red, a drift). The
 orchestrator opens a report file only to act on a finding. Every brief ends with that format.
 
-Post one short progress line per phase (plan folded in, wave done, reviews done), never one message
-per returning agent.
+With `DASHBOARD` on, post no progress line: write dashboard events instead (`dashboard.md`). With
+`DASHBOARD` `off`, post one short progress line per phase (plan folded in, wave done, reviews done),
+never one message per returning agent.

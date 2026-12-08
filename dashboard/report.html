@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+  :root { --bg:#f5f6f8; --panel:#fff; --fg:#1a2030; --mut:#5f6b7e; --line:#e1e5ec; --soft:#eef1f6; --warn:#d98a0b; --bad:#e5483d; --ok:#14925a; --acc:#2a7de1; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0e1118; --panel:#171b24; --fg:#e8ebf2; --mut:#9aa5b8; --line:#272d3a; --soft:#1e2330; --warn:#f0a93a; --bad:#ff6b60; --ok:#3cc888; --acc:#5a9cf0; color-scheme:dark; } }
+  body { background:var(--bg); color:var(--fg); font:14px/1.5 system-ui,sans-serif; margin:0; padding:16px 16px 48px; }
+  .wrap { max-width:860px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+  h1 { font-size:22px; margin:0 } h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; margin:0 0 8px; color:var(--mut); }
+  h3 { font-size:15px; margin:12px 0 4px; border-top:1px solid var(--line); padding-top:10px } h3:first-of-type { border-top:0; padding-top:0 }
+  .lead { color:var(--mut); margin:4px 0 8px }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; min-width:0 }
+  code { font:12px ui-monospace,monospace; background:var(--soft); padding:1px 5px; border-radius:4px; overflow-wrap:anywhere }
+  ul.plain { margin:0; padding-left:18px } ul.plain li { margin:3px 0 }
+  .chk { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; padding:8px 0; border-top:1px dashed var(--line) }
+  .chk input { margin-top:3px; width:16px; height:16px }
+  .chk .do { font-weight:500; overflow-wrap:anywhere }
+  .chk .exp { color:var(--mut); font-size:13px; grid-column:2; overflow-wrap:anywhere }
+  .chk .src { grid-column:2; font-size:11px; color:var(--mut) }
+  .chk.done .do { text-decoration:line-through; color:var(--mut) }
+  .tag { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; padding:0 6px; border-radius:4px; margin-right:6px; border:1px solid var(--line) }
+  .tag.risk { border-color:var(--bad); color:var(--bad) } .tag.notrun { border-color:var(--warn); color:var(--warn) }
+  .prog { font-size:12px; color:var(--mut); font-weight:400; text-transform:none; letter-spacing:0; font-variant-numeric:tabular-nums }
+  table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; padding:6px 8px; border-top:1px solid var(--line); vertical-align:top }
+  th { color:var(--mut); font-weight:600; border-top:0 } .tw { overflow-x:auto }
+  a { color:var(--acc) } :focus-visible { outline:2px solid var(--acc); outline-offset:2px }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>{{TITLE}}</h1></header>
+{{BODY}}
+</div>
+<script>
+// Ticks are a per-viewer convenience (browser storage), never shared.
+const KEY = "{{KEY}}";
+let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+const boxes = [...document.querySelectorAll('.chk input')];
+function refresh() {
+  document.querySelectorAll('section.card').forEach((s) => {
+    const b = [...s.querySelectorAll('.chk input')], p = s.querySelector('.prog');
+    if (p && b.length) p.textContent = `(${b.filter((x) => x.checked).length}/${b.length} done)`;
+  });
+  boxes.forEach((b) => b.closest('.chk').classList.toggle('done', b.checked));
+}
+boxes.forEach((b) => { if (b.id in saved) b.checked = saved[b.id]; b.addEventListener('change', () => {
+  saved[b.id] = b.checked; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} refresh(); }); });
+refresh();
+</script>
+</body>
+</html>

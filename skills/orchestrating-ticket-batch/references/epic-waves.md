@@ -30,7 +30,10 @@ single `config-sync` slice per wave), extended below.
 5. Local sync: `bash <plugin-root>/scripts/ticket-start-sync.sh` once (same STOP on a dirty
    `CONFIG_SYNC_DIR`).
 6. Write every ticket's `tickets/<id>.md` (raw Jira description verbatim) before any agent starts,
-   then present the batch objective (one short block per ticket) to the user.
+   then announce the batch: with `DASHBOARD` not `off`, start the dashboard
+   (`bash <plugin-root>/scripts/dashboard.sh start`, URL given once), run id = `<EPIC-ID>`, and emit one
+   `queued` event per ticket (title as message, `--branch <EPIC-ID>`); otherwise present the batch objective
+   (one short block per ticket) to the user.
 
 ## Phase 1 — Plan every ticket in parallel
 
@@ -187,13 +190,17 @@ re-review rounds as in SKILL.md; a fix commit keeps its ticket's prefix.
    check (base rule).
 5. `bash <plugin-root>/scripts/run-log.sh end <EPIC-ID>` (summary path in the digest); no coach, no
    process analyst.
-6. End-of-batch digest (SKILL.md), plus the wave table and the MR link.
+6. **Test report** for the whole batch (`orchestrating-epic-tickets/references/test-report.md`, run id =
+   `<EPIC-ID>`, one `###` block per ticket), rendered with `dashboard.sh report <EPIC-ID>`.
+7. End-of-batch digest (SKILL.md), plus the wave table and the MR link, pointing to the test report.
 
 ## Orchestrator reporting
 
-Do not post a message to the user for each slice agent that returns. Log it in the state files
-and post one short line per wave (wave done, verify result, what starts next), plus anything that
-needs the user. Reason: per-hand-back summaries make the orchestrator produce more output tokens than
+Do not post a message to the user for each slice agent that returns. Log it in the state files.
+With `DASHBOARD` on, emit the events of `orchestrating-epic-tickets/references/dashboard.md` instead of
+posting anything: per ticket at each status change (`--phase "wave N"`, `--slices done/total`), `info` at
+each wave end, `awaiting-user` before any high-risk stop. With `DASHBOARD` `off`, post one short line per
+wave (wave done, verify result, what starts next). In both cases post anything that needs the user. Reason: per-hand-back summaries make the orchestrator produce more output tokens than
 every subagent together, force several `/compact` and can exhaust a session usage limit.
 
 ## Phase 6 — Follow-up review ticket

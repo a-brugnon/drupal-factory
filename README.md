@@ -25,6 +25,23 @@ The orchestrators keep one journal per ticket (per epic for a batch): `scripts/r
 
 The journal records tool names, file paths, commands truncated to 300 characters and prompt excerpts truncated to 200, with obvious secrets (`token=`, `Authorization:`, `Bearer`…) masked; never tool outputs. It stays local, under `STATE_DIR`. When no run is active, the hooks do nothing.
 
+## Dashboard
+
+The orchestrators write one small event at every status or phase change instead of posting progress messages. A local live page shows them, so you see where a run stands without asking:
+
+- `bash <plugin-root>/scripts/dashboard.sh start` (or `/drupal-factory:dashboard`) starts a read-only server on `127.0.0.1` (port `DASHBOARD_PORT`, the next free one if taken) and prints its URL. The orchestrators start it themselves at the beginning of a run and give you the URL once.
+- The page lists every run (newest first), the ticket cards (status, phase, slices done, agent, time in status, link), overall progress, elapsed time, the branch and merge request, and a live journal. A red banner "Waiting for you" appears whenever the run stops for you (a high-risk stop or the Public surface validation), with the exact question.
+- Events are lines of `<STATE_DIR>/runs/<id>/events.jsonl`, written by `scripts/emit-event.sh` (the timestamp is added by the script). Statuses: `queued`, `planning`, `awaiting-user`, `implementing`, `reviewing`, `committed`, `mr`, `done`, `blocked`, `failed`, `info`.
+- With the dashboard on, the conversation keeps only the stops that need you and the end-of-ticket digest. Set `DASHBOARD="off"` in the profile to get the progress lines back in the chat and no events.
+
+## Test report
+
+At the end of a ticket (or of a batch) the orchestrator writes the test report: the checklist of what to test by hand, built from the Jira acceptance criteria, the spec scenarios, the `User`-tagged checks and the decisions taken on initiative, each check with its expected result and its source. The digest only points to it.
+
+- Sections: before you test (branch, MR, environment steps, test data, known reds), checks per ticket, decisions to confirm, not verified, blocked or failed tickets (template: `templates/test-report.md`).
+- `scripts/dashboard.sh report <id>` renders `<STATE_DIR>/runs/<id>/test-report.html`, a standalone page whose ticks are kept in your browser only. The dashboard serves it at `/report?run=<id>` and links it.
+- `/drupal-factory:test-report <id>` writes or refreshes the report of a run on demand.
+
 ## How to adopt it
 
 Start small. Use the epic orchestrator (`orchestrating-epic-tickets`) first: it takes one ticket at a time through the whole path and accompanies you along it, so you can check that your project is being guided properly (proposal, audit, implementation, reviews, merge request, digest). Once that is stable, move to the batch orchestrator (`orchestrating-ticket-batch`) to chain tickets easily.
@@ -44,10 +61,11 @@ In the plugin:
 - `skills/`: `orchestrating-epic-tickets` (one ticket at a time, from proposal to MR, one autonomous run) and `orchestrating-ticket-batch` (a batch of tickets planned in parallel and built in waves on one branch, one MR).
 - `agents/`: `drupal-developer`, `drupal-code-reviewer`, `drupal-spec-compliance-reviewer`, `drupal-documentation-reviewer`, `drupal-plan-auditor`, `orchestrator-optimizer`.
 - `good-practices/`: baseline Drupal coding conventions (index in `good-practices/README.md`).
-- `commands/`: `/drupal-factory:init`, the project initializer.
-- `scripts/`: Jira client, Drush and PHPUnit runners, preflight, ticket-start sync, MR opener, test-scope helpers, run log, `init-project.sh` and `check-docs.sh`.
+- `commands/`: `/drupal-factory:init` (project initializer), `/drupal-factory:dashboard` (start, stop, status), `/drupal-factory:test-report <id>`.
+- `scripts/`: Jira client, Drush and PHPUnit runners, preflight, ticket-start sync, MR opener, test-scope helpers, run log, `init-project.sh` and `check-docs.sh`; the dashboard (`dashboard.sh`, `emit-event.sh`, `dashboard.py`, pages in `dashboard/`).
 - `hooks/hooks.json`: the run log hooks.
 - `templates/drupal-factory.env`: the project profile template; `templates/docs/`: blank module and endpoint documentation templates; `templates/CLAUDE.snippet.md`: the conventions block for the project's `CLAUDE.md`.
+- `examples/test-report.md`: a filled test report.
 - `examples/docs/`: a complete documentation example (one module, one endpoint) with a validation checklist, to compare a project's `docs/` against.
 
 In each project (never in the plugin):
@@ -87,6 +105,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-fac
 | `DOCS_DIR`, `DOCS_MODULES_DIR`, `DOCS_ENDPOINTS_DIR`, `DOCS_ADR_DIR` | Project documentation locations. |
 | `GOOD_PRACTICES_DIR` | Project-specific good practices, complementing the plugin's baseline. |
 | `STATE_DIR` | Orchestrator state directory (local, never committed). |
+| `DASHBOARD`, `DASHBOARD_PORT` | `on` (default) or `off`; start port of the live dashboard (default `4777`). With `off` no event is written and progress goes back to the chat. |
 | `PUBLIC_SURFACE_VALIDATION` | `on` (default) or `off`. `orchestrating-epic-tickets` only (the batch orchestrator never uses it). `on`: the plan lists the names and signatures it introduces (Public surface) and the run stops once, before implementation, for you to validate them. `off`: the plan is self-approved and the run has no such stop. A user message can override it for one run. |
 
 ### Jira credentials

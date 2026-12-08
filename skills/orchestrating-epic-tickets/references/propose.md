@@ -166,7 +166,8 @@ a plan defect.
 1. Post, in plain text, the Public surface and the slice list (name, one-line scope, code
    dependencies), then the question: validate, or list the names to change. Offer the choices lettered
    with "(Recommended)" first, as in `asking-questions.md`.
-2. Update `INDEX.md` (Plan: `awaiting surface validation`) and `tickets/<id>.md`, then **stop**. Do
+2. Update `INDEX.md` (Plan: `awaiting surface validation`) and `tickets/<id>.md`, emit the `awaiting-user` dashboard
+   event (`dashboard.md`), then **stop**. Do
    not start the explorer, a developer or any other step until the user replies.
 3. On a validation, record it in `tickets/<id>.md` and `design.md` ("Public surface validated by the
    user") and continue to step 4b.

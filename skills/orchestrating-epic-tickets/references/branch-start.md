@@ -37,7 +37,10 @@ through `bash <plugin-root>/scripts/jira.sh` (see `credentials-and-jira.md`).
    relay it to the user (high-risk stop).
    Skipping the sync shows up later as unexplained `config:export` drift — that drift
    is a missed sync, not a ticket side effect.
-7. **Present the ticket's objective to the user** (standing rule, not a stop): as soon as the
+6b. **Dashboard** (`DASHBOARD` not `off`): `bash <plugin-root>/scripts/dashboard.sh start`, give the user
+   the URL once, then emit the `queued` event (`dashboard.md`).
+7. **Present the ticket's objective to the user** (standing rule, not a stop). With the dashboard on,
+   the `queued` event of step 6b is the announcement and this step is skipped. Otherwise: as soon as the
    branch is created and the Jira description fetched, post a short summary in the conversation, then
    start the propose subagent without waiting (in the user's language, a few lines: what the ticket delivers and
    why, its scope boundaries, and the ticket key of the predecessor it builds on) — never just a silent

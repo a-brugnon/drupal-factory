@@ -74,6 +74,11 @@ Throwaway probe/fixture scripts written during a ticket (by any agent) go only u
 `<plugin-root>/scripts/` (that directory holds only the committed, reusable wrappers). Reusable scripts are
 never promoted automatically: the digest lists the candidates, the user decides.
 
+### Test report
+
+**Read first:** references/test-report.md. Write and render the test report of this ticket before the
+digest; the digest points to it.
+
 ### Digest (single message, no stop)
 
 Post the end-of-ticket digest of `autonomous-run.md`. No coach report and no process analysis

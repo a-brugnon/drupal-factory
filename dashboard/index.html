@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drupal-factory dashboard</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --mut:#667085; --line:#e4e7ec;
+    --queued:#98a2b3; --planning:#7a5af8; --awaiting-user:#d92d20; --implementing:#2e90fa; --reviewing:#f79009;
+    --committed:#06aed4; --mr:#6172f3; --done:#12b76a; --blocked:#f04438; --failed:#b42318; --info:#98a2b3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#181b21; --fg:#e8eaed; --mut:#98a2b3; --line:#2a2f38; } }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,sans-serif; padding:16px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:16px }
+  h1 { font-size:18px; margin:0 }
+  select, a.btn { padding:4px 10px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; text-decoration:none; font-size:13px }
+  .live { font-size:12px; color:var(--mut) } .live::before { content:"●"; margin-right:4px; color:var(--blocked) }
+  .live.on::before { color:var(--done) }
+  .bar { height:10px; border-radius:5px; background:var(--line); overflow:hidden; display:flex; flex:1; min-width:200px }
+  .bar i { display:block; height:100% }
+  .needs { display:none; background:var(--awaiting-user); color:#fff; border-radius:10px; padding:10px 14px; margin-bottom:16px; font-weight:600 }
+  .needs span { font-weight:400; display:block; font-size:13px }
+  .summary { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 14px }
+  .kpi b { font-size:20px; display:block }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px }
+  section h2 { font-size:14px; margin:0 0 8px; display:flex; justify-content:space-between; gap:8px }
+  .mut { color:var(--mut); font-weight:400 }
+  .t { border-top:1px solid var(--line); padding:8px 0 } .t:first-of-type { border-top:0 }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  .badge { font-size:11px; font-weight:600; color:#fff; padding:1px 8px; border-radius:10px }
+  .key { font-weight:600 } .msg { color:var(--mut); font-size:13px }
+  a { color:inherit }
+  #log { max-height:320px; overflow:auto; font:12px/1.5 ui-monospace,monospace }
+  #log div { padding:1px 0; border-bottom:1px dashed var(--line) }
+  .warn { color:var(--reviewing) } .error { color:var(--blocked) }
+</style>
+</head>
+<body>
+<header>
+  <h1>drupal-factory dashboard</h1>
+  <select id="run" aria-label="Run"></select>
+  <span id="live" class="live">disconnected</span>
+  <a id="report" class="btn" href="#" target="_blank" rel="noopener" hidden>Test report</a>
+  <div class="bar" id="bar" title="overall progress"></div>
+</header>
+<div class="needs" id="needs" role="alert"></div>
+<div class="summary" id="summary"></div>
+<section><h2>Tickets <span class="mut" id="count"></span></h2><div id="tickets"></div></section>
+<section><h2>Branch &amp; merge request</h2><div id="mr" class="msg">–</div></section>
+<section><h2>Journal <span class="mut">(live events)</span></h2><div id="log"></div></section>
+
+<script>
+const ORDER = ['queued','planning','implementing','reviewing','committed','mr','done'];
+const DONE = ['committed','mr','done'];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const safeUrl = (u) => /^https?:\/\//.test(u || '') ? u : '';
+let tickets, meta, es, current;
+
+function reset() { tickets = {}; meta = { branch: null, mr: null, started: null, finished: false }; $('log').innerHTML = ''; }
+function apply(ev) {
+  meta.started ??= ev.ts;
+  if (ev.branch) meta.branch = ev.branch;
+  if (ev.status === 'mr' && ev.url) meta.mr = ev.url;
+  if (ev.status === 'info' && /run finished/i.test(ev.message || '')) meta.finished = ev.ts;
+  if (ev.ticket && ev.ticket !== '-') {
+    const t = tickets[ev.ticket] ??= { key: ev.ticket, status: 'queued', since: ev.ts };
+    if (ev.status && ev.status !== 'info') { if (ev.status !== t.status) t.since = ev.ts; t.status = ev.status; }
+    for (const k of ['phase', 'agent', 'slices']) if (ev[k]) t[k] = ev[k];
+    if (ev.url) t.url = ev.url;
+    if (ev.message) t.msg = ev.message;
+    t.level = ev.level;
+  }
+  const d = document.createElement('div');
+  d.className = ev.level || '';
+  d.textContent = `${ev.ts.slice(11, 19)} ${ev.ticket && ev.ticket !== '-' ? ev.ticket + ' ' : ''}${ev.status || ''} ${ev.message || ''}`;
+  $('log').prepend(d);
+}
+const dur = (a, b) => { const s = Math.max(0, (b - a) / 1000 | 0); return s >= 3600 ? `${s/3600|0}h${(s%3600/60|0)}m` : s >= 60 ? `${s/60|0}m${s%60}s` : `${s}s`; };
+const color = (s) => `var(--${s})`;
+
+function render() {
+  const all = Object.values(tickets).sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+  const now = meta.finished ? Date.parse(meta.finished) : Date.now();
+  $('tickets').innerHTML = all.map((t) => `<div class="t"><div class="row">
+    <span class="key">${esc(t.key)}</span><span class="badge" style="background:${color(t.status)}">${esc(t.status)}</span>
+    ${t.phase ? `<span class="mut">${esc(t.phase)}</span>` : ''}${t.slices ? `<span class="mut">· slices ${esc(t.slices)}</span>` : ''}${t.agent ? `<span class="mut">· ${esc(t.agent)}</span>` : ''}
+    ${safeUrl(t.url) ? `<a href="${esc(t.url)}" target="_blank" rel="noopener">link</a>` : ''}
+    <span class="mut" style="margin-left:auto">${dur(Date.parse(t.since), now)}</span></div>
+    <div class="msg ${t.level || ''}">${esc(t.msg)}</div></div>`).join('') || '<div class="msg">no ticket yet</div>';
+  $('count').textContent = `${all.filter((t) => DONE.includes(t.status)).length}/${all.length}`;
+  const counts = {}; all.forEach((t) => counts[t.status] = (counts[t.status] || 0) + 1);
+  const total = all.length || 1;
+  const idx = (s) => s === 'awaiting-user' ? 1 : Math.max(0, ORDER.indexOf(s));
+  const progress = (all.reduce((a, t) => a + idx(t.status), 0) / (total * (ORDER.length - 1)) * 100) | 0;
+  $('bar').innerHTML = [...ORDER, 'awaiting-user', 'blocked', 'failed'].filter((s) => counts[s])
+    .map((s) => `<i style="width:${counts[s] / total * 100}%;background:${color(s)}" title="${s}: ${counts[s]}"></i>`).join('');
+  const waiting = all.filter((t) => t.status === 'awaiting-user');
+  $('needs').style.display = waiting.length ? 'block' : 'none';
+  $('needs').innerHTML = waiting.map((t) => `Waiting for you: ${esc(t.key)}<span>${esc(t.msg)}</span>`).join('');
+  $('summary').innerHTML = `<div class="kpi"><b>${progress}%</b>progress</div>
+    <div class="kpi"><b>${all.length}</b>tickets</div>
+    <div class="kpi"><b>${all.filter((t) => DONE.includes(t.status)).length}</b>delivered</div>
+    <div class="kpi"><b style="color:var(--blocked)">${(counts.blocked || 0) + (counts.failed || 0)}</b>blocked / failed</div>
+    <div class="kpi"><b>${meta.started ? dur(Date.parse(meta.started), now) : '–'}</b>${meta.finished ? 'total time' : 'elapsed'}</div>`;
+  $('mr').innerHTML = `Branch: <b>${esc(meta.branch || '–')}</b><br>Merge request: ${safeUrl(meta.mr) ? `<a href="${esc(meta.mr)}" target="_blank" rel="noopener">${esc(meta.mr)}</a>` : '–'}`;
+}
+
+function connect(run) {
+  es?.close(); reset(); current = run;
+  es = new EventSource('/stream?run=' + encodeURIComponent(run));
+  es.onopen = () => { $('live').className = 'live on'; $('live').textContent = 'live'; };
+  es.onerror = () => { $('live').className = 'live'; $('live').textContent = 'reconnecting…'; };
+  es.onmessage = (m) => { try { apply(JSON.parse(m.data)); } catch {} };
+}
+async function refreshRuns() {
+  const runs = await (await fetch('/api/runs')).json();
+  const sel = $('run'), keep = sel.value;
+  sel.innerHTML = runs.map((r) => `<option value="${esc(r.id)}">${esc(r.id)}</option>`).join('') || '<option value="">no run</option>';
+  const want = new URLSearchParams(location.search).get('run');
+  sel.value = runs.some((r) => r.id === keep) ? keep : (runs.some((r) => r.id === want) ? want : (runs[0]?.id ?? ''));
+  const r = runs.find((x) => x.id === sel.value);
+  $('report').hidden = !r?.report;
+  if (r) $('report').href = '/report?run=' + encodeURIComponent(r.id);
+  if (sel.value && sel.value !== current) connect(sel.value);
+}
+$('run').onchange = () => { refreshRuns(); };
+setInterval(render, 1000);
+setInterval(refreshRuns, 5000);
+refreshRuns();
+</script>
+</body>
+</html>

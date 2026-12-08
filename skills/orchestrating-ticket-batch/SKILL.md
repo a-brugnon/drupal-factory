@@ -46,7 +46,8 @@ transition of every ticket to the code-review status (`JIRA_STATUS_CODE_REVIEW`,
 | Step 4b explore, step 5 implement | Per wave of the epic slice graph: write, barrier, verify (`epic-waves.md` Phases 2-3). |
 | Step 10 close-out | Once, automatic: archive every change + delta spec sync, push, one MR, wait for its pipeline and fix what is red in the same MR (two rounds at most, `epic-waves.md` Phase 5), Jira per ticket, epic check. |
 | Step 11 STOP #4 | No stop. Run log: one run, `run-log.sh start <EPIC-ID>` at batch start and `run-log.sh end <EPIC-ID>` at batch end (summary path in the digest), never per ticket. No coach, no process analyst. |
-| `User`-tagged checks | Not run, not waited for. Collected per ticket (with the test dataset when needed) into the digest, to be done once the whole batch is finished. |
+| `User`-tagged checks | Not run, not waited for. Collected per ticket (with the test dataset when needed) into the one test report of the batch (`epic-waves.md` Phase 5), to be done once the whole batch is finished; the digest only points to it. |
+| Progress reporting | Dashboard events per ticket and per wave when `DASHBOARD` is not `off` (`epic-waves.md`, Orchestrator reporting). |
 | Edit-form display review tickets | After the ticket's last verified wave and before the Phase 4 reviews, run the developer/contributor loop of `references/form-review-loop.md` in loop waves (max 5 rounds, contributor passes serial, no field group change), when the project provides a back-office reviewer agent. No stop; a ticket without `OK` at round 5 is "to arbitrate" in the digest. Without that agent, the loop is skipped and listed as a `User` check. |
 
 Feedback the user sends after the digest (back-office check failures, code review) goes into one

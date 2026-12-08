@@ -1,7 +1,30 @@
 {
   "name": "drupal-factory",
-  "owner": { "name": "a-brugnon" },
+  "owner": {
+    "name": "Arnaud Brugnon",
+    "url": "https://github.com/a-brugnon"
+  },
+  "metadata": {
+    "description": "Marketplace of the drupal-factory plugin: ticket orchestration from Jira to merge request for Drupal 11 projects."
+  },
   "plugins": [
-    { "name": "drupal-factory", "source": "./", "description": "Ticket orchestrator, agents and good practices for Drupal 11." }
+    {
+      "name": "drupal-factory",
+      "source": "./",
+      "description": "Ticket orchestration for Drupal 11 projects: OpenSpec proposal, implementation, three reviews, tests and merge request, with Jira tracking.",
+      "author": {
+        "name": "Arnaud Brugnon",
+        "url": "https://github.com/a-brugnon"
+      },
+      "license": "MIT",
+      "category": "development",
+      "keywords": [
+        "drupal",
+        "jira",
+        "openspec",
+        "orchestration",
+        "gitlab"
+      ]
+    }
   ]
 }

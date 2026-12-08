@@ -2,6 +2,10 @@
   "name": "drupal-factory",
   "version": "0.1.0",
   "description": "Ticket orchestration (propose, implement, three reviews, MR), agents and good practices for Drupal 11 headless projects.",
+  "author": {
+    "name": "Arnaud Brugnon",
+    "url": "https://github.com/a-brugnon"
+  },
   "repository": "https://github.com/a-brugnon/drupal-factory",
   "license": "MIT"
 }

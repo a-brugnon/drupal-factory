@@ -136,3 +136,7 @@ Supported platforms: Linux, macOS and WSL (start Claude Code inside WSL; preflig
 ## Versioning
 
 The project profile is the plugin's interface. Adding a required variable is a breaking change: bump the minor version and note it in the release notes.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

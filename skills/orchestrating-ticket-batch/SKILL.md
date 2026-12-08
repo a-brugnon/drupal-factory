@@ -37,6 +37,7 @@ transition of every ticket to the code-review status (`JIRA_STATUS_CODE_REVIEW`,
 | Base step | In batch mode |
 |---|---|
 | Phase A questions | None that waits. Decide (see Initiative policy), then post the Medium/High-risk decisions as one non-blocking list after the plan audits (`epic-waves.md` Phase 1, "Early decisions"). |
+| Public surface and its validation stop (`PUBLIC_SURFACE_VALIDATION`, epic orchestrator only) | Never in a batch, whatever the profile says: no `## Public surface` section in `design.md`, no stop. Tell every propose agent and plan auditor so in its brief. |
 | Step 3/4 plan relay + STOP #1 | The plan is self-approved. Still run the plan auditor; fold in every finding. Write the plan, the "Decisions taken by default" and "Decisions taken on initiative" in `design.md`. No wait. |
 | Between code review and the other reviewers | No stop; the three reviews run in the base order. |
 | Step 7 STOP #2, step 8 fixes | No stop. Apply the Fix policy, re-review (max two rounds). |

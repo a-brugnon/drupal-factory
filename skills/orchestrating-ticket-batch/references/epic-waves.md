@@ -35,7 +35,8 @@ single `config-sync` slice per wave), extended below.
 ## Phase 1 — Plan every ticket in parallel
 
 - Spawn one propose agent per ticket, all in a single message (base `propose.md`, batch overrides:
-  no Phase A questions, decisions on initiative). Each plans its own OpenSpec change. Tell each the
+  no Phase A questions, decisions on initiative, and no Public surface section or validation stop whatever
+  `PUBLIC_SURFACE_VALIDATION` says). Each plans its own OpenSpec change. Tell each the
   `tickets/<id>.md` paths of the tickets it depends on, so it plans against their **planned** output
   (their Jira scope and, once written, their `design.md` and `tasks.md` interfaces), never against code that
   does not exist yet.

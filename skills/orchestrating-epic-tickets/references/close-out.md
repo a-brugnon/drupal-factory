@@ -10,23 +10,26 @@ not the whole close-out job. Concretely:
 - Run `openspec status --change "<name>" --json`; if any artifact isn't `done`/`skipped` or
   `tasks.md` has unchecked items, fix it (tick a `Claude` task only with executed proof) and, if a `User` item remains, leave it
   unticked and list it in the digest; archive anyway.
-- If the change has a delta spec (`artifactPaths.specs.existingOutputPaths` non-empty), compare
-  it against the corresponding main spec at `openspec/specs/<capability-path>/spec.md` (create
-  that file if the capability doesn't exist yet) and merge in the ADDED/MODIFIED/REMOVED/RENAMED
-  requirements — do not just move the change into `archive/` and skip this; an un-synced delta
-  spec is exactly as incomplete as unexported config. If the current ticket's branch was created
+- If the change has a delta spec (`artifactPaths.specs.existingOutputPaths` non-empty), its
+  ADDED/MODIFIED/REMOVED/RENAMED requirements must reach the main specs under
+  `openspec/specs/<capability-path>/spec.md` — never just move the change into `archive/`; an
+  un-synced delta spec is exactly as incomplete as unexported config. If the current ticket's branch was created
   *before* an earlier ticket in the chain archived its own change (so the earlier ticket's
   archive commit isn't in this branch's history yet), merge that earlier ticket's branch in first
   (a plain merge commit, no rebase/force-push) so the main spec file actually exists to extend,
   rather than recreating it from scratch and risking a duplicate-creation conflict once both
   branches reach `MAIN_BRANCH`.
-- If a delta spec's own requirement says a prior requirement is now superseded/removed (a
-  `## MODIFIED Requirements` entry marking something "This requirement is superseded" or a
-  `## REMOVED Requirements` entry), actually drop that requirement from the main spec — don't
-  carry forward a requirement one of this run's own tickets already documented as obsolete.
-- Move the change directory to `openspec/changes/archive/<YYYY-MM-DD>-<change-name>/` (today's
-  date, never stacked if already prefixed).
-- Run `openspec validate --specs` and confirm it passes before committing.
+- Archive with the CLI: `openspec archive <change> --yes`. It applies every delta (added,
+  modified, removed and renamed requirements, new capabilities included) to the main specs and
+  moves the change to `openspec/changes/archive/<YYYY-MM-DD>-<change>/`. Never merge a delta or
+  move the directory by hand. A new capability gets a placeholder Purpose (`TBD - created by
+  archiving change ...`): replace it with one or two sentences from the proposal's Why. A change
+  without any spec delta (tooling, docs only) uses `--skip-specs`.
+- A requirement the ticket makes obsolete is a `## REMOVED Requirements` entry of the delta (with
+  its reason), never a `## MODIFIED Requirements` entry saying it is superseded: the archive then
+  drops it from the main spec instead of carrying an obsolete requirement forward.
+- Run `openspec validate --specs` and confirm it passes, then `git add -A openspec` (the archive
+  deletes the change's files and creates the archived copy) before committing.
 - Commit this under the project's commit format (see its CLAUDE.md) with the ticket's own key and the `docs` type, on the ticket's branch.
 
 Then push the ticket's branch, open a merge request into the integration branch
@@ -93,4 +96,4 @@ right after the digest and the reminder.
 
 ### Committed close-out scripts
 
-`bash <plugin-root>/scripts/openspec-archive-new-capability.sh <change> <capability> <purpose-file>` archives a change whose delta only adds a new capability (creates the main spec, `git mv` to the archive, `openspec validate --specs`; refuses when the capability exists or the delta modifies/removes requirements). `bash <plugin-root>/scripts/push-and-open-mr.sh <branch> <target> <title> <description-file>` pushes and opens the MR in one push.
+`bash <plugin-root>/scripts/openspec-archive-new-capability.sh <change> <capability> <purpose-file>` archives a change whose delta only adds a new capability, with its real Purpose written at once (creates the main spec, `git mv` to the archive, `openspec validate --specs`; refuses when the capability exists or the delta modifies/removes requirements). Any other change goes through `openspec archive <change> --yes` (step 10). `bash <plugin-root>/scripts/push-and-open-mr.sh <branch> <target> <title> <description-file>` pushes and opens the MR in one push.

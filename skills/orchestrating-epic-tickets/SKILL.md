@@ -92,7 +92,8 @@ List the epic's children with `jira.sh <EPIC-ID> children`. For each child, quer
 `Blocks` (predecessor) relationships pointing at tickets *outside* the epic. For every candidate
 predecessor, check both:
 - its Jira status, **and**
-- `openspec/changes/archive/` for a change already matching that ticket ID.
+- `openspec/changes/archive/` for a change already matching that ticket ID (the change name is the
+  ticket key in lower case, e.g. `*-dft-12`).
 
 Jira status lags reality: a predecessor can still read an early status (the start of `JIRA_STATUS_ORDER`) in Jira while its OpenSpec change is
 fully archived and merged. Trust the repo over the Jira status field. Only a predecessor that is

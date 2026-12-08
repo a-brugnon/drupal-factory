@@ -8,7 +8,7 @@ A Claude Code plugin for Drupal 11 projects. It orchestrates tickets end to end 
 
 In the project, run the command `/drupal-factory:init`. It creates the project profile and the `docs/` skeleton, fills the profile from what it finds in the project (modules, runtime, branches, ticket keys), asks you for what only you know (Jira URL, project key, workflow statuses), proposes the conventions block for the project's `CLAUDE.md`, and runs the checks. It never overwrites an existing file, commits nothing and never handles the Jira token.
 
-The mechanical part is `scripts/init-project.sh` (idempotent): profile, docs skeleton, `.gitignore` entries for the local state and logs.
+The mechanical part is `scripts/init-project.sh` (idempotent): profile, docs skeleton, `.gitignore` entries for the local state and logs, root `phpunit.xml`, and `openspec/` through `openspec init --tools none` (never `--tools claude`: OpenSpec would add its own skills and commands under `.claude/`, next to the plugin's).
 
 ## Check the documentation
 
@@ -123,13 +123,13 @@ The file named by `JIRA_CREDENTIALS_FILE` is sourced by `jira.sh`. Keep it outsi
 ## Prerequisites
 
 - A Drupal runtime reachable through `RUNTIME_EXEC` (DDEV, or any wrapper; empty for a host PHP).
-- The test tools in the project: `composer require --dev drupal/core-dev brianium/paratest` (paratest runs the parallel and whole-suite test runs), and a root `phpunit.xml` (`init-project.sh` creates it).
-- The OpenSpec CLI (`openspec`).
+- The test tools in the project, with `drupal/core-dev` on the same minor version as `drupal/core` (otherwise Composer can pick an older core-dev and the wrong PHPUnit, and no test runs): for Drupal 11.4, `composer require --dev "drupal/core-dev:11.4.*"`, then `composer require --dev brianium/paratest` without `-W` (paratest runs the parallel and whole-suite test runs). And a root `phpunit.xml` (`init-project.sh` creates it).
+- The OpenSpec CLI (`npm install -g @fission-ai/openspec`) and the project's `openspec/` directory (`init-project.sh` creates it).
 - `git`, `jq`, `curl`, `python3`.
 - **GitLab** as the git server: the merge request is opened by the push itself (GitLab push options, `scripts/push-and-open-mr.sh`). Another server refuses the push options; open the merge request by hand there.
 - **Jira** (Cloud REST API v3 and Agile API) as the ticket tool.
 
-`preflight.sh` checks the runtime, the site URL and the test tools, and prints a WARN line for each missing piece.
+`preflight.sh` checks the runtime, the site URL, the test tools and their versions (core-dev against core), `jq`, `curl`, `python3`, the OpenSpec CLI and `openspec/`, and the Jira credentials against Jira itself; it prints a WARN line for each missing piece.
 
 Supported platforms: Linux, macOS and WSL (start Claude Code inside WSL; preflight stops on native Windows).
 

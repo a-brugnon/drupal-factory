@@ -6,7 +6,9 @@
 # Creates: .drupal-factory/profile.env (profile template; a legacy .claude/drupal-factory.env is
 # moved there), the docs/ skeleton (module and endpoint registers and templates, adr/), the
 # .gitignore entries for the local state and logs, the .drupal-factory/.gitattributes rule that keeps
-# the profile in LF line endings, and a root phpunit.xml derived from Drupal core's phpunit.xml.dist.
+# the profile in LF line endings, a root phpunit.xml derived from Drupal core's phpunit.xml.dist, and
+# the openspec/ directory (`openspec init --tools none`: the plugin brings its own skills, so OpenSpec
+# must not add its agent skills and commands under .claude/).
 #
 # Usage: init-project.sh
 set -euo pipefail
@@ -87,6 +89,20 @@ if [ ! -e phpunit.xml ]; then
 else
   echo "skip   phpunit.xml (exists)"
   skipped=$((skipped + 1))
+fi
+
+if [ -d openspec ]; then
+  echo "skip   openspec/ (exists)"
+  skipped=$((skipped + 1))
+elif command -v openspec >/dev/null 2>&1; then
+  if openspec init --tools none --no-animation . >/dev/null 2>&1 && [ -d openspec ]; then
+    echo "create openspec/ (openspec init --tools none)"
+    created=$((created + 1))
+  else
+    echo "WARN   openspec init failed: run 'openspec init --tools none .' yourself."
+  fi
+else
+  echo "WARN   OpenSpec CLI not found: install it (npm install -g @fission-ai/openspec), then run 'openspec init --tools none .'."
 fi
 
 echo "Done: $created created, $skipped already present."

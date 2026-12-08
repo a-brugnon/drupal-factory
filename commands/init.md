@@ -23,6 +23,6 @@ Initialize the drupal-factory plugin in the current project. Work in the project
 
 6. **Check the result.** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh` and `bash ${CLAUDE_PLUGIN_ROOT}/scripts/check-docs.sh`. Report their output as is. Missing documentation for existing modules is expected on an existing project: summarize the errors by module and endpoint, and offer (do not start) the documentation work as a separate ticket.
 
-7. **Report in a short list**: files created, profile values found vs asked vs still unknown, what the user must still do (credentials, OpenSpec CLI installed, every WARN line of `preflight.sh`, such as `composer require --dev drupal/core-dev brianium/paratest` when the test tools are missing), and the next step: run the `orchestrating-epic-tickets` skill on a first small ticket.
+7. **Report in a short list**: files created, profile values found vs asked vs still unknown, what the user must still do (credentials, every WARN line of `preflight.sh`, such as the test tools to install, with `drupal/core-dev` pinned to the minor version of `drupal/core` (`composer require --dev "drupal/core-dev:11.4.*"` for Drupal 11.4, then `composer require --dev brianium/paratest` without `-W`), the OpenSpec CLI, or the Jira credentials), and the next step: run the `orchestrating-epic-tickets` skill on a first small ticket.
 
 Do not commit anything and do not push.

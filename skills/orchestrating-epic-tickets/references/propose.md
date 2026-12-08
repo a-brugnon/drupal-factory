@@ -10,6 +10,11 @@ pointer to the file you just wrote), told explicitly to run the OpenSpec propose
 ticket only*, and to make **zero** code changes. Don't skip this for a ticket that looks
 trivial.
 
+The change is named after the ticket key in lower case (`DFT-12` → `dft-12`: the OpenSpec CLI
+refuses upper case) and created with `openspec new change <change>`, never as a hand-made
+directory. Give the subagent that name. If `openspec/` does not exist, run
+`openspec init --tools none .` first (never `--tools claude`: the plugin brings its own skills).
+
 ### Draft in one pass, no questions
 
 The propose subagent writes `proposal.md`, `design.md`, the spec delta and `tasks.md` in one pass,

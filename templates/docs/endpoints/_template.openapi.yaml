@@ -1,0 +1,18 @@
+openapi: 3.0.3
+info:
+  title: <endpoint_name>
+  description: >-
+    Hand-written OpenAPI schema for this endpoint. Keep it in sync with the implementation, in the
+    same commit.
+  version: "1.0.0"
+paths:
+  /path/to/endpoint:
+    get:
+      summary: <short description>
+      responses:
+        "200":
+          description: <success response description>
+          content:
+            application/json:
+              schema:
+                type: object

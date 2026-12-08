@@ -1,0 +1,60 @@
+openapi: 3.0.3
+info:
+  title: events
+  description: >-
+    Hand-written OpenAPI schema for the public events listing. Keep it in sync with the
+    implementation, in the same commit.
+  version: "1.0.0"
+paths:
+  /api/events:
+    get:
+      summary: Upcoming published events, ordered by start date.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: The upcoming events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, start, type]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        title:
+                          type: string
+                        start:
+                          type: string
+                          format: date-time
+                        end:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        type:
+                          type: string
+                          enum: [open_day, conference, workshop]
+                  meta:
+                    type: object
+                    properties:
+                      cacheTags:
+                        type: array
+                        description: Sorted, de-duplicated cache tags of the response.
+                        items:
+                          type: string
+        "403":
+          description: The caller lacks the `access event listing` permission.

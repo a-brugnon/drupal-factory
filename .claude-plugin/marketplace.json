@@ -1,0 +1,7 @@
+{
+  "name": "drupal-factory",
+  "owner": { "name": "a-brugnon" },
+  "plugins": [
+    { "name": "drupal-factory", "source": "./", "description": "Ticket orchestrator, agents and good practices for Drupal 11." }
+  ]
+}

@@ -1,0 +1,108 @@
+# drupal-factory
+
+A Claude Code plugin for Drupal 11 projects. It orchestrates tickets end to end (OpenSpec proposal, implementation, three independent reviews, merge request), ships the agents that do the work, a baseline of Drupal good practices, and the helper scripts they rely on.
+
+**It is closely tied to working with a ticketing tool such as Jira.** The orchestrators read the ticket and its links, move it through the workflow, assign it, put it in the current sprint, and base the branch, the OpenSpec change and the merge request on it. Without a ticket tool and a ticket per unit of work, the plugin has nothing to drive.
+
+## Initialize a new project
+
+In the project, run the command `/drupal-factory:init`. It creates the project profile and the `docs/` skeleton, fills the profile from what it finds in the project (modules, runtime, branches, ticket keys), asks you for what only you know (Jira URL, project key, workflow statuses), proposes the conventions block for the project's `CLAUDE.md`, and runs the checks. It never overwrites an existing file, commits nothing and never handles the Jira token.
+
+The mechanical part is `scripts/init-project.sh` (idempotent): profile, docs skeleton, `.gitignore` entries for the local state and logs.
+
+## Check the documentation
+
+`bash <plugin-root>/scripts/check-docs.sh [--strict] [--only modules|endpoints|links]` checks the project's `docs/` against the conventions illustrated in `examples/docs/`:
+
+- every custom module has its documentation file, a row in the register, the required sections, and every permission of its `*.permissions.yml` documented;
+- every endpoint file has its required sections and a register row; a custom endpoint has its `.openapi.yaml`, and every OpenAPI file is a valid document with a matching endpoint file;
+- no relative link in `docs/` is broken;
+- `--strict` turns warnings (orphan docs, missing templates) into errors. Exit code 1 on any error.
+
+## Run log
+
+The orchestrators keep one journal per ticket (per epic for a batch): `scripts/run-log.sh start <ID>` when the branch starts, `scripts/run-log.sh end <ID>` after the merge request. While a run is active, the plugin hooks append one JSON line per event (tool call, prompt, subagent end, compaction) to `STATE_DIR/runs/<ID>/journal.jsonl`; `end` writes `SUMMARY.md` next to it (tool calls per agent and per tool, subagents launched, files read more than once, files written, failed tool calls, measured usage per session). The `orchestrator-optimizer` agent reads them. `run-log.sh status` shows the active run.
+
+The journal records tool names, file paths, commands truncated to 300 characters and prompt excerpts truncated to 200, with obvious secrets (`token=`, `Authorization:`, `Bearer`…) masked; never tool outputs. It stays local, under `STATE_DIR`. When no run is active, the hooks do nothing.
+
+## How to adopt it
+
+Start small. Use the epic orchestrator (`orchestrating-epic-tickets`) first: it takes one ticket at a time through the whole path and accompanies you along it, so you can check that your project is being guided properly (proposal, audit, implementation, reviews, merge request, digest). Once that is stable, move to the batch orchestrator (`orchestrating-ticket-batch`) to chain tickets easily.
+
+
+## Install
+
+    /plugin marketplace add a-brugnon/drupal-factory   # or the full git URL, or a local path
+    /plugin install drupal-factory@drupal-factory
+
+Local test without installing: `claude --plugin-dir <path-to-drupal-factory>`
+
+## What lives where
+
+In the plugin:
+
+- `skills/`: `orchestrating-epic-tickets` (one ticket at a time, from proposal to MR, one autonomous run) and `orchestrating-ticket-batch` (a batch of tickets planned in parallel and built in waves on one branch, one MR).
+- `agents/`: `drupal-developer`, `drupal-code-reviewer`, `drupal-spec-compliance-reviewer`, `drupal-documentation-reviewer`, `drupal-plan-auditor`, `orchestrator-optimizer`.
+- `good-practices/`: baseline Drupal coding conventions (index in `good-practices/README.md`).
+- `commands/`: `/drupal-factory:init`, the project initializer.
+- `scripts/`: Jira client, Drush and PHPUnit runners, preflight, ticket-start sync, MR opener, test-scope helpers, run log, `init-project.sh` and `check-docs.sh`.
+- `hooks/hooks.json`: the run log hooks.
+- `templates/drupal-factory.env`: the project profile template; `templates/docs/`: blank module and endpoint documentation templates; `templates/CLAUDE.snippet.md`: the conventions block for the project's `CLAUDE.md`.
+- `examples/docs/`: a complete documentation example (one module, one endpoint) with a validation checklist, to compare a project's `docs/` against.
+
+In each project (never in the plugin):
+
+- `CLAUDE.md`: it defines the commit message format and the branch naming that the plugin follows.
+- `docs/` (ADRs, module and endpoint documentation, project-specific good practices) and `openspec/`.
+- The project profile `.claude/drupal-factory.env`.
+- The orchestrator state (`STATE_DIR`, local, never committed), including the run logs under `STATE_DIR/runs/`, and the script logs under `.claude/drupal-factory/.logs/`.
+- Secrets, notably the Jira credentials file.
+
+## Project profile
+
+Copy `${CLAUDE_PLUGIN_ROOT}/templates/drupal-factory.env` to `.claude/drupal-factory.env` at the repository root and edit it. It is a shell-sourceable file (`KEY=value`); never put a secret in it. Every script and skill reads the project's facts from it.
+
+| Variable | Meaning |
+|---|---|
+| `PROJECT_NAME` | Human-readable project name. |
+| `CUSTOM_MODULE_PREFIX` | Prefix of the project's custom modules, used to scope tests. |
+| `TICKET_KEY_REGEX` | Regex of a ticket key (for example `[A-Z][A-Z0-9]+-[0-9]+`). |
+| `JIRA_BASE_URL` | Jira Cloud base URL. |
+| `JIRA_PROJECT_KEY` | Project key used to find the scrum board (current sprint). |
+| `JIRA_CREDENTIALS_FILE` | File exporting the Jira credentials, outside the repository. |
+| `JIRA_STATUS_ORDER` | Workflow statuses in order, `\|`-separated; `jira.sh to` walks them one transition at a time. |
+| `JIRA_STATUS_IN_PROGRESS`, `JIRA_STATUS_CODE_REVIEW` | Status names the orchestrator moves tickets to. |
+| `MAIN_BRANCH` | Main branch. |
+| `INTEGRATION_BRANCH` | Target of the merge requests the orchestrator opens. |
+| `RUNTIME_EXEC` | Command prefix that runs a command in the Drupal runtime (`ddev exec` by default; empty when PHP runs on the host). |
+| `DRUSH_BIN` | Drush binary, as seen from the runtime. |
+| `RUNTIME_ROOT` | Repository root as seen from inside the runtime (ignored when `RUNTIME_EXEC` is empty). |
+| `LOCAL_SITE_URL`, `LOGIN_PATH` | Local site URL and login path, probed by preflight and used by the browser review loop. |
+| `CUSTOM_MODULES_DIR` | Directory of the custom modules. |
+| `CONFIG_SYNC_DIR` | Configuration sync directory. |
+| `RECIPES_DIR` | Recipes directory (skipped when absent). |
+| `RECIPE_APPLY_BIN` | Command (inside the runtime) that applies a recipe. |
+| `SIMPLETEST_DB_DEFAULT`, `SIMPLETEST_BASE_URL_DEFAULT` | Test database and base URL used by `phpunit-run.sh` when not exported: a dedicated test database service, never the site's own database. |
+| `FIXTURE_CACHE_ENV_VAR` | Optional name of the environment variable the project's Kernel test bases read to locate a fixture cache; empty disables it. |
+| `DOCS_DIR`, `DOCS_MODULES_DIR`, `DOCS_ENDPOINTS_DIR`, `DOCS_ADR_DIR` | Project documentation locations. |
+| `GOOD_PRACTICES_DIR` | Project-specific good practices, complementing the plugin's baseline. |
+| `STATE_DIR` | Orchestrator state directory (local, never committed). |
+
+### Jira credentials
+
+The file named by `JIRA_CREDENTIALS_FILE` is sourced by `jira.sh`. Keep it outside the repository and make it readable by you only (`chmod 600`):
+
+    export JIRA_EMAIL="you@example.com"
+    export JIRA_API_TOKEN="<api token>"
+
+## Prerequisites
+
+- A Drupal runtime reachable through `RUNTIME_EXEC` (DDEV, or any wrapper; empty for a host PHP).
+- The OpenSpec CLI (`openspec`).
+- `git`, `jq`, `curl`, `python3`.
+
+Supported platforms: Linux, macOS and WSL (start Claude Code inside WSL; preflight stops on native Windows).
+
+## Versioning
+
+The project profile is the plugin's interface. Adding a required variable is a breaking change: bump the minor version and note it in the release notes.

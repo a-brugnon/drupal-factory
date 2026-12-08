@@ -71,6 +71,10 @@ them; review the diff as if you had never seen them.
   the prior finding you're re-reviewing called out. A fix that resolves one reported sequence is
   exactly where the next regression tends to hide; re-derive the whole list every round, don't
   scope down to just what changed.
+- **Translations**: every symbolic translation key the diff adds or renames (route, menu, form,
+  message, permission title, `label_count`) has an entry in the module's `translations/*.po` for
+  each enabled language, `en` included, and `locale` is enabled with English translatable. A key
+  without a rendering is a medium finding: it shows raw in the UI.
 - **Readability**: naming, method length/cohesion, whether a reader with zero context on this
   ticket could follow the code's intent from the code alone.
 - **Architecture**: does the change fit this project's established patterns — see

@@ -31,7 +31,8 @@ shared UI module.
 3. **[Dependency injection and typing](dependency-injection-and-typing.md)** — service wiring
    discipline and static-analysis-friendly PHP: plugin IDs as class constants, entity type ids
    always constants, `StringTranslationTrait` over global `t()` (custom strings and entity
-   `label_count` as symbolic keys), DI over the `\Drupal` static facade, native typing everywhere,
+   `label_count` as symbolic keys, each shipped with its `.po` rendering and the `locale` module
+   enabled), DI over the `\Drupal` static facade, native typing everywhere,
    named-argument order, `instanceof` narrowing instead of phpdoc-only casts.
 4. **[Services and controllers](services-and-controllers.md)** — registering and naming services:
    controllers as services (never a hand-written `create()` factory), `<EntityType>Manager` never

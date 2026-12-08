@@ -79,6 +79,11 @@ Read in full, every time, before touching a line of code:
 - Any Drupal configuration change (module enable, bundle/content-type config, permissions,
   translation settings, etc.) is not done until `drush config:export` has run and the resulting
   ticket-scoped files under `CONFIG_SYNC_DIR` are committed alongside the code.
+- A diff that adds or renames a symbolic translation key (`@<module>.<context>.<identifier>`) also
+  adds its entry to the module's `translations/<langcode>.po` for every enabled language, `en`
+  included, and, if they are missing, enables `locale` and `language` and sets
+  `locale.settings:translate_english: true` (exported with the ticket's config). Never leave a key
+  without a rendering: it shows raw in the UI (`dependency-injection-and-typing.md`).
 - Any change that adds or modifies a translation (a module's `translations/*.po`) is not done until you
   have imported it: run `drush locale:import <lang> <absolute container path of the .po> --type=custom
   --override=all` through `drush-run.sh` for each changed `.po` file, as the last step before your

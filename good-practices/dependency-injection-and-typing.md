@@ -77,6 +77,31 @@ and calls `$this->t(...)` instead. Only genuinely procedural code with no enclos
 a `.install` file callback) and enum methods (per the exception above) keep using the global
 `t()` function.
 
+## Every symbolic key ships with its `.po` rendering, and the project can render it
+
+A project is always multilingual: whether one language or several are enabled is configuration,
+not a design choice. So the translation mechanism the symbolic keys rely on is always in place, and
+a key never reaches the UI raw:
+
+- The `locale` and `language` modules are enabled, and English is translatable
+  (`locale.settings:translate_english: true`), so the English rendering comes from the `.po` like
+  any other language. The ticket that finds them missing enables and sets them, and exports the
+  config to `CONFIG_SYNC_DIR` with its own changes.
+- Every module that declares a key ships `translations/<langcode>.po` (the path
+  `ticket-start-sync.sh` imports) with an entry for that key in every enabled language, `en`
+  included: route and menu titles, form labels and messages, permission titles, `label_count`
+  pairs.
+- The changed `.po` files are imported (`drush locale:import <langcode> <path> --type=custom
+  --override=all`, then `drush cim -y`, as the developer rules say) before the ticket is done.
+
+**Why**: a key without a rendering is shown as is (`@module.settings_form.title`) in menus, forms
+and messages. Tests rarely see it, since Kernel and Functional tests run without the project's
+translations, so the defect only appears when someone opens the page.
+
+**How to apply**: for each key the diff adds or renames, check its entry in each module's `.po`.
+After the import, render at least one of the new keys on the real site (open the page, or
+`drush php:eval "echo t('@module.context.id');"`) and check that the text shown is not the key.
+
 ## Static access to Drupal's global facade (`\Drupal::service()`, `\Drupal::config()`, etc.) is a fallback, not a default
 
 Constructor injection is the default way for any injectable service/class to reach its

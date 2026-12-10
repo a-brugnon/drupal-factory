@@ -71,6 +71,8 @@ def render_action(a, grid):
         badges.append(chip("patchs locaux", "warn"))
     if a["triage"]["fix_flags"]["fix_blocked"]:
         badges.append(chip("correctif bloqué" if a["target"] else "pas de correctif", "warn"))
+    elif a.get("unblock_with"):
+        badges.append(chip("action composite : parent + paquet", "warn"))
     if a["triage"]["watched"]:
         badges.append(chip("surveillé"))
     if v["provisional"]:
@@ -89,10 +91,36 @@ def render_action(a, grid):
     reasons = "".join(f"<li>{e(r)}</li>" for r in v["reasons"])
     evid = "".join(f"<li class='ev'><b>{e(x['kind'])}</b> {e(x['detail'])}</li>" for x in v["evidence"])
     sig = v["signature"]
+    checks = ""
+    if v.get("critical_checks"):
+        rows = "".join(
+            f"<tr><td>{e(c['id'])}</td><td>{e(c['title'])}</td><td>{e('vérifié' if c['status'] == 'verified' else 'non vérifiable')}</td>"
+            f"<td>{e(c['reachable_by'])}</td><td>{e(c.get('why') or '')}{'<br>' if c.get('why') else ''}<span class='ev'>{e(' ; '.join(str(x) for x in c['evidence']))}</span></td></tr>"
+            for c in v["critical_checks"])
+        checks = (f"<details open><summary>Atteignabilité des avis critiques ({len(v['critical_checks'])})</summary><table><thead><tr><th>Avis</th><th>Titre</th>"
+                  f"<th>Statut</th><th>Atteignable par</th><th>Preuve</th></tr></thead><tbody>{rows}</tbody></table></details>")
+    unblock = ""
+    if a.get("blocked_by") or a.get("unresolved_blockers"):
+        bl = "".join(f"<li>{e(b['by'])}{' ' + e(b['version']) if b.get('version') else ''} impose <code>{e(b['constraint'])}</code></li>" for b in a["blocked_by"])
+        ups = a.get("unblock_with") or []
+        parts = []
+        for u in ups:
+            parts.append(f"<li><b>{e(u['package'])}</b> {e(u['installed'])} &rarr; {e(u['version'])} (<code>{e(u['constraint'])}</code>, saut {e(u['jump'])}"
+                         f"{', profondeur ' + str(u['depth']) if u['depth'] > 1 else ''}) débloque {e(u['unblocks'])}</li>")
+        if ups:
+            ok = {True: "confirmé par la simulation de l'ensemble", False: "simulation non concluante", None: "simulation indisponible"}[ups[0]["validated_by_dry_run"]]
+            tail = f"<p>Action composite, débloquée par la mise à jour conjointe de :</p><ul>{''.join(parts)}</ul><p>{e(ok)}.</p>"
+        else:
+            tail = ""
+        for x in a.get("unresolved_blockers") or []:
+            tail += f"<p><b>Bloqué</b> : {e(x['by'])} impose <code>{e(x['constraint'])}</code> ; {e(x['reason'])}.</p>"
+        unblock = f"<details open><summary>Contrainte à lever{' (action composite)' if ups else ''}</summary><ul>{bl}</ul>{tail}</details>"
     return f"""<article class="action" id="{e(a['slug'])}">
 <div class="head"><span class="pkg">{e(a['package'])}</span><span class="versions">{versions_line(a)}</span></div>
+{('<div class="head"><span class="hint">Mis à jour avec :</span>' + ''.join(chip(u['package'] + ' ' + u['installed'] + ' → ' + u['version'], 'warn') for u in a['unblock_with']) + '</div>') if a.get('unblock_with') else ''}
 <div class="head">{''.join(badges)}</div>
 <div class="cmd">{e(a['command'])}</div>
+{unblock}{checks}
 <details><summary>{a['advisory_count']} avis</summary>
 <table><thead><tr><th>Identifiant</th><th>Titre</th><th>Gravité</th><th>CVE</th><th>Branches</th><th>Lien</th></tr></thead><tbody>{''.join(adv_rows)}</tbody></table></details>
 <details open><summary>Raisons du verdict ({len(v['reasons'])})</summary><ul>{reasons}</ul></details>

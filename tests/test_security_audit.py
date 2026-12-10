@@ -250,6 +250,20 @@ class TriageTests(unittest.TestCase):
         self.assertFalse(action_of(acts, "drupal/webform")["before_merge"])
 
 
+def exploration_for(acts, status="verified", only=None, why=None):
+    """An explorer file covering the must-verify advisories of the webform action."""
+    a = action_of(acts, "drupal/webform")
+    rows = []
+    for adv in sa.must_verify(GRID, a):
+        if only is not None and adv["id"] not in only:
+            continue
+        row = {"id": adv["id"], "status": status, "reachable_by": "admin" if status == "verified" else "unknown", "evidence": ["config/sync/user.role.anonymous.yml:12"]}
+        if why:
+            row["why"] = why
+        rows.append(row)
+    return {"advisory_ids": sorted(x["id"] for x in a["advisories"]), "summary": "résumé", "evidence": ["x"], "per_advisory": rows}
+
+
 class VerdictAndCacheTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -294,6 +308,7 @@ class VerdictAndCacheTests(unittest.TestCase):
         (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ["x"], "level": "demain", "reasons": ["a"], "evidence": ["b"]}))
         self.assertEqual(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["source"], "grille")
         # accepted
+        (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
         (llm / "drupal__webform.decision.json").write_text(json.dumps(
             {"advisory_ids": ids, "level": "demain", "reasons": ["formulaire non exposé aux anonymes"], "evidence": ["config/sync/user.role.anonymous.yml"]}))
         acts, queue = self.verdicts()
@@ -302,11 +317,68 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertEqual(queue, [])
         self.assertEqual(v["grid_level"], "maintenant")
 
+    def write_llm(self, acts, exploration, level, reasons=("r",)):
+        a = action_of(acts, "drupal/webform")
+        llm = Path(self.tmp.name, "security-audit", "llm")
+        llm.mkdir(parents=True, exist_ok=True)
+        if exploration is not None:
+            (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration))
+        (llm / "drupal__webform.decision.json").write_text(json.dumps(
+            {"advisory_ids": sorted(x["id"] for x in a["advisories"]), "level": level, "reasons": list(reasons), "evidence": ["e"]}))
+
+    def test_decision_refused_while_a_critical_advisory_has_no_status(self):
+        acts, _ = self.verdicts()
+        self.assertEqual(sorted(x["id"] for x in sa.must_verify(GRID, action_of(acts, "drupal/webform"))),
+                         ["SA-CONTRIB-2026-0393", "SA-CONTRIB-2026-0414"])  # critical RCE + access bypass (low severity but exploitable class)
+        # no exploration at all
+        self.write_llm(acts, None, "rien-a-faire-urgent")
+        acts, queue = self.verdicts()
+        v = action_of(acts, "drupal/webform")["verdict"]
+        self.assertEqual((v["source"], v["provisional"]), ("grille", True))
+        self.assertIn("décision impossible", queue[0]["refused"])
+        self.assertEqual(queue[0]["must_verify_ids"], ["SA-CONTRIB-2026-0393", "SA-CONTRIB-2026-0414"])
+        # one of the two advisories has no status
+        self.write_llm(acts, exploration_for(acts, only=["SA-CONTRIB-2026-0393"]), "demain")
+        acts, queue = self.verdicts()
+        self.assertTrue(action_of(acts, "drupal/webform")["verdict"]["provisional"])
+        self.assertTrue(queue and queue[0]["refused"])
+        # a status without proof, or an unverifiable one without reason, is no status
+        bad = exploration_for(acts)
+        bad["per_advisory"][0]["evidence"] = []
+        self.write_llm(acts, bad, "demain")
+        self.assertTrue(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["provisional"])
+        bad = exploration_for(acts, status="unverifiable")
+        self.write_llm(acts, bad, "demain")
+        self.assertTrue(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["provisional"])
+
+    def test_unverifiable_critical_advisory_needs_a_reason_and_keeps_the_verdict_prudent(self):
+        acts, _ = self.verdicts()
+        exp = exploration_for(acts, status="unverifiable", why="webforms créés à la main en production, absents de config/sync")
+        self.write_llm(acts, exp, "semaine-prochaine")  # too low
+        acts, queue = self.verdicts()
+        self.assertIn("prudence", queue[0]["refused"])
+        self.write_llm(acts, exp, "demain")
+        acts, queue = self.verdicts()
+        v = action_of(acts, "drupal/webform")["verdict"]
+        self.assertEqual((v["level"], v["provisional"], queue), ("demain", False, []))
+        self.assertTrue(all(c["status"] == "unverifiable" and c["why"] for c in v["critical_checks"]))
+        self.assertTrue(any("non vérifiable parce que" in r for r in v["reasons"]))
+        page = rep.render(sa.build_report(GRID, self.branches, acts, self.cfg, NOW, [], []), GRID)
+        self.assertIn("Atteignabilité des avis critiques", page)
+
+    def test_verified_statuses_are_reported_with_their_proofs(self):
+        acts, _ = self.verdicts()
+        self.write_llm(acts, exploration_for(acts), "demain")
+        v = action_of(self.verdicts()[0], "drupal/webform")["verdict"]
+        self.assertEqual([c["status"] for c in v["critical_checks"]], ["verified", "verified"])
+        self.assertTrue(all(c["evidence"] for c in v["critical_checks"]))
+
     def test_cached_decision_is_reused_then_goes_stale_when_the_lock_changes(self):
         acts, _ = self.verdicts()
         ids = sorted(a["id"] for a in action_of(acts, "drupal/webform")["advisories"])
         llm = Path(self.tmp.name, "security-audit", "llm")
         llm.mkdir(parents=True)
+        (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
         f = llm / "drupal__webform.decision.json"
         f.write_text(json.dumps({"advisory_ids": ids, "level": "demain", "reasons": ["r"], "evidence": ["e"]}))
         self.verdicts()
@@ -362,6 +434,180 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertNotRegex(page, r"<(link|img|iframe|script|object|embed)\b")
         self.assertNotIn("url(", page)
         self.assertIn("<details", page)
+
+
+class FakeRegistry:
+    """Fixture of published versions: {package: {version: requires}} served through the composer_show seam."""
+
+    def __init__(self, data):
+        self.data, self.calls = data, []
+
+    def show(self, branch, name, version=None, timeout=120):
+        self.calls.append((name, version))
+        if name not in self.data:
+            return {"error": "inconnu"}
+        if version is None:
+            return {"versions": ["dev-main"] + sorted(self.data[name], key=sa.vparse, reverse=True), "requires": {}}
+        return {"versions": [version], "requires": self.data[name][version]}
+
+
+def audit_for(pkg_name, affected="<7.4.0"):
+    return {"advisories": {pkg_name: [{"advisoryId": "PKSA-x", "title": "Header injection", "affectedVersions": affected, "severity": "high", "link": None}]}}
+
+
+def lib_branch(lock_pkgs, root_require, advisory_pkg="vendor/lib", affected="<2.0.0", extra_json=None):
+    cj = {"require": root_require}
+    cj.update(extra_json or {})
+    f = {"composer.json": json.dumps(cj), "composer.lock": lock(lock_pkgs), "config/sync/core.extension.yml": "module:\n  system: 0\n"}
+    return sa.Branch("current", "current", "abc", sa.DictSource(f), audit_for(advisory_pkg, affected), cfg(), GRID)
+
+
+class UnblockTests(unittest.TestCase):
+    """Generic rule: a fix refused by a parent's constraint is unblocked by the lowest compatible parent version(s)."""
+
+    def setUp(self):
+        self._show, self._dry = sa.composer_show, sa.composer_dry_run
+
+        def dry(branch, pkg, timeout=180, with_deps=False):
+            pk = [pkg] if isinstance(pkg, str) else pkg
+            return {"command": "composer update " + " ".join(pk), "ok": True, "nothing_to_modify": False, "error": None,
+                    "upgrades": [{"package": n, "from": "1", "to": "2"} for n in pk]}
+
+        sa.composer_dry_run = dry
+
+    def tearDown(self):
+        sa.composer_show, sa.composer_dry_run = self._show, self._dry
+
+    def run_case(self, registry, lock_pkgs, root_require, depth=3, **kw):
+        reg = FakeRegistry(registry)
+        sa.composer_show = reg.show
+        b = lib_branch(lock_pkgs, root_require, **kw)
+        b.cfg["unblock_depth"] = depth
+        acts = sa.build_actions(GRID, {"current": b}, b.cfg, lookup=True)
+        return acts[0], reg
+
+    BASE = [pkg("vendor/lib", "1.5.0"), pkg("vendor/parent", "1.0.0", require={"vendor/lib": "^1.4"}), pkg("drupal/core", "11.4.0", "drupal-core")]
+
+    def test_parent_found_makes_a_composite_action(self):
+        reg = {"vendor/parent": {"1.0.0": {}, "1.1.0": {"vendor/lib": "^2.0 || ^1.9"}, "1.2.0": {"vendor/lib": "^2.0"}}}
+        a, calls = self.run_case(reg, self.BASE, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["target"], "2.0.0")
+        self.assertEqual([x["package"] for x in a["unblock_with"]], ["vendor/parent"])
+        self.assertEqual(a["unblock_with"][0]["version"], "1.1.0")  # lowest that allows the fix
+        self.assertEqual(a["unblock_with"][0]["constraint"], "^1.1")
+        self.assertEqual(a["blocked_by"][0]["by"], "vendor/parent")
+        self.assertEqual(a["packages"], ["vendor/parent", "vendor/lib"])
+        self.assertTrue(a["composite"])
+        self.assertEqual(a["command"], "composer update vendor/parent vendor/lib --with-dependencies")
+        self.assertTrue(a["unblock_with"][0]["validated_by_dry_run"])
+        self.assertFalse(a["triage"]["fix_flags"]["fix_blocked"])
+        self.assertEqual(a["unresolved_blockers"], [])
+        self.assertTrue(a["triage"]["fix_flags"]["parents_major_jump"] is False)
+
+    def test_two_blocking_parents_are_updated_together(self):
+        lock_pkgs = self.BASE + [pkg("vendor/other", "3.0.0", require={"vendor/lib": "~1.5"})]
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0"}}, "vendor/other": {"3.1.0": {"vendor/lib": "^1.5 || ^2.0"}}}
+        a, _ = self.run_case(reg, lock_pkgs, {"vendor/parent": "^1.0", "vendor/other": "^3.0"})
+        self.assertEqual(sorted(x["package"] for x in a["unblock_with"]), ["vendor/other", "vendor/parent"])
+        self.assertEqual(a["command"], "composer update vendor/other vendor/parent vendor/lib --with-dependencies")
+        self.assertEqual(len(a["blocked_by"]), 2)
+
+    def test_no_compatible_parent_means_blocked_with_the_faulty_constraint(self):
+        reg = {"vendor/parent": {"1.0.0": {}, "1.1.0": {"vendor/lib": "^1.9"}}}  # none allows 2.0.0
+        a, _ = self.run_case(reg, self.BASE, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["unblock_with"], [])
+        self.assertFalse(a["composite"])
+        self.assertTrue(a["triage"]["fix_flags"]["fix_blocked"])
+        self.assertEqual(a["unresolved_blockers"][0]["by"], "vendor/parent")
+        self.assertEqual(a["unresolved_blockers"][0]["constraint"], "^1.4")
+        self.assertEqual(a["command"], "composer update vendor/lib")
+
+    def test_parent_incompatible_with_the_core_is_not_chosen(self):
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0", "drupal/core": "^12"}, "1.2.0": {"vendor/lib": "^2.0", "drupal/core": "^10 || ^11"}}}
+        a, _ = self.run_case(reg, self.BASE, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["unblock_with"][0]["version"], "1.2.0")
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0", "drupal/core": "^12"}}}
+        a, _ = self.run_case(reg, self.BASE, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["unblock_with"], [])
+        self.assertIn("compatible", a["unresolved_blockers"][0]["reason"])
+
+    def test_parent_in_conflict_with_other_installed_constraints_is_not_chosen(self):
+        lock_pkgs = self.BASE + [pkg("vendor/util", "1.0.0")]
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0", "vendor/util": "^2.0"}}}
+        a, _ = self.run_case(reg, lock_pkgs, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["unblock_with"], [])
+        row = a["unresolved_blockers"][0]["checked"][0]
+        self.assertEqual(row["conflicts"][0]["package"], "vendor/util")
+
+    def test_recursion_goes_up_the_chain(self):
+        lock_pkgs = self.BASE + [pkg("vendor/grand", "1.0.0", require={"vendor/parent": "^1.0"})]
+        reg = {"vendor/parent": {"2.0.0": {"vendor/lib": "^2.0"}}, "vendor/grand": {"1.5.0": {"vendor/parent": "^1.0 || ^2.0"}, "1.6.0": {"vendor/parent": "^2.0"}}}
+        a, _ = self.run_case(reg, lock_pkgs, {"vendor/grand": "^1.0"})
+        self.assertEqual([(x["package"], x["version"], x["depth"]) for x in a["unblock_with"]], [("vendor/parent", "2.0.0", 1), ("vendor/grand", "1.5.0", 2)])
+        self.assertEqual(a["packages"], ["vendor/grand", "vendor/parent", "vendor/lib"])
+
+    def test_depth_limit(self):
+        lock_pkgs = self.BASE + [pkg("vendor/grand", "1.0.0", require={"vendor/parent": "^1.0"})]
+        reg = {"vendor/parent": {"2.0.0": {"vendor/lib": "^2.0"}}, "vendor/grand": {"1.5.0": {"vendor/parent": "^2.0"}}}
+        a, _ = self.run_case(reg, lock_pkgs, {"vendor/grand": "^1.0"}, depth=1)
+        self.assertEqual(a["unblock_with"], [])
+        self.assertTrue(a["triage"]["fix_flags"]["fix_blocked"])
+        self.assertTrue(any("profondeur maximale (1)" in str(x) for x in json.dumps(a["unresolved_blockers"], ensure_ascii=False).split("\n")) or "profondeur maximale (1)" in json.dumps(a["unresolved_blockers"], ensure_ascii=False))
+
+    def test_cycle_is_detected_and_does_not_loop(self):
+        lock_pkgs = [pkg("vendor/lib", "1.5.0", require={"vendor/parent": "~1.0.0"}), pkg("vendor/parent", "1.0.0", require={"vendor/lib": "^1.4"})]
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0"}}}
+        a, _ = self.run_case(reg, lock_pkgs, {"vendor/parent": "^1.0"})
+        self.assertEqual(a["unblock_with"], [])
+        self.assertIn("cycle", json.dumps(a["unresolved_blockers"], ensure_ascii=False))
+
+    def test_lookup_failure_is_reported_not_invented(self):
+        sa.composer_show = lambda *a, **k: {"error": "réseau indisponible"}
+        b = lib_branch(self.BASE, {"vendor/parent": "^1.0"})
+        a = sa.build_actions(GRID, {"current": b}, b.cfg, lookup=True)[0]
+        self.assertEqual(a["unblock_with"], [])
+        self.assertIn("réseau indisponible", a["unresolved_blockers"][0]["reason"])
+
+    def test_root_constraint_to_widen_changes_the_command(self):
+        reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0"}, "2.0.0": {"vendor/lib": "^2.0"}}}
+        a, _ = self.run_case(reg, self.BASE, {"vendor/parent": "~1.0.0"})  # composer.json forbids 1.1.0
+        self.assertFalse(a["unblock_with"][0]["root_allows"])
+        self.assertTrue(a["command"].startswith("composer require vendor/parent:^1.1 -W && composer update vendor/parent vendor/lib"))
+
+    def test_parent_risk_is_reported_but_never_raises_the_criticality(self):
+        reg = {"vendor/parent": {"2.0.0": {"vendor/lib": "^2.0"}}}
+        files_extra = {"patches": {"vendor/parent": {"fix": "patches/p.patch"}}}
+        a, _ = self.run_case(reg, self.BASE, {"vendor/parent": "^1.0"}, extra_json={"extra": files_extra})
+        self.assertTrue(a["triage"]["fix_flags"]["parents_major_jump"])
+        self.assertTrue(a["triage"]["fix_flags"]["parents_local_patches"])
+        self.assertEqual(a["triage"]["fix_risk"], "high")
+        self.assertEqual(a["severity_max"], "high")  # severity of the vulnerable package's advisories only
+        self.assertEqual(a["grid"]["base_level"], "demain")  # not raised by the parents' risk
+        with tempfile.TemporaryDirectory() as tmp:
+            c = cfg()
+            c["fail_on"], c["cache_ttl_days"] = "demain", 7
+            b = lib_branch(self.BASE, {"vendor/parent": "^1.0"}, extra_json={"extra": files_extra})
+            sa.assemble_verdicts(GRID, [a], {"current": b}, c, tmp, NOW)
+        text = " ".join(a["verdict"]["reasons"])
+        self.assertIn("Action composite (un seul ticket)", text)
+        self.assertIn("Patch(s) local(aux) sur le parent vendor/parent", text)
+        page = rep.render(sa.build_report(GRID, {"current": b}, [a], c, NOW, [], []), GRID)
+        self.assertIn("Mis à jour avec", page)
+        self.assertIn("composer update vendor/parent vendor/lib --with-dependencies", page)
+
+
+class DefaultStateDirTests(unittest.TestCase):
+    """No profile needed: the report lives in <project>/.drupal-factory/state/security-audit/."""
+
+    def test_default_report_directory_is_inside_the_audited_project(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            env = {k: v for k, v in os.environ.items() if k not in ("DRUPAL_FACTORY_PROFILE", "STATE_DIR")}
+            out = subprocess.run(["bash", str(HERE.parent / "scripts" / "security-audit.sh"), "path"], cwd=tmp, env=env,
+                                 capture_output=True, text=True).stdout.strip()
+            self.assertEqual(os.path.realpath(out), os.path.realpath(tmp) + "/.drupal-factory/state/security-audit")
 
 
 class GridTests(unittest.TestCase):

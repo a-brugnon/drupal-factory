@@ -5,7 +5,7 @@ allowed-tools: Bash, Read, Agent
 ---
 
 Run the security audit of the current project. **Strictly read only**: no git write, no Jira, no `composer.json`/`composer.lock`
-change, no database, no `composer update` for real. Everything is written under `STATE_DIR/security-audit/`. Never ask the user
+change, no database, no `composer update` for real. Everything is written under `STATE_DIR/security-audit/` (default: `<project root>/.drupal-factory/state/security-audit/`, local state, never committed; give its path in your reply). Never ask the user
 anything (the command must also run unattended, for example `claude -p "/drupal-factory:module-security-audit"` from a cron job):
 decide from the profile and the defaults, and report what you could not do.
 
@@ -14,7 +14,7 @@ Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dr
 1. **Deterministic stage (no LLM).** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh run $ARGUMENTS` and keep its exit
    code. It runs `composer audit` on the production branch (`PROD_BRANCH`, detected main/master when unset) and on the current branch
    (git objects only, working tree untouched), groups the advisories by update action, triages each action (dev/prod, module enabled,
-   custom usage, local patches, major jump, blocked fix) and applies the verdict grid `${CLAUDE_PLUGIN_ROOT}/security-audit/verdict-grid.json`
+   custom usage, local patches, major jump, blocked fix) and resolves blocked fixes (generic rule: when a parent package's constraint refuses the corrective version, it looks for the lowest compatible parent version and turns the action into one composite action, see `unblock` in the grid), applies the verdict grid `${CLAUDE_PLUGIN_ROOT}/security-audit/verdict-grid.json`
    (or `SECURITY_GRID_FILE`). Exit 3 (composer or network failure) or 2 (bad setup): report the error as is and stop; never invent a result.
 
 2. **Targeted analysis, only for what the script cannot settle.** Read `STATE_DIR/security-audit/llm-queue.json` (`bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh path`
@@ -26,6 +26,9 @@ Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dr
       of `exploration_file` (relative to the security-audit directory).
    b. **Decide** (only when `needs.decide` is true; model `models.decide` of the item, default `fable`, the most capable one, reserved for this decision): once the explorer is done,
       launch `drupal-factory:drupal-security-decider` with the action record, the grid file, the exploration file and the absolute path of `decision_file`.
+   The explorer must give a status (verified | unverifiable, with proof, and a reason if unverifiable) for every id of the item's `must_verify_ids`: no critical advisory stays "not verified".
+   **Loop**: after step 3, if an item of the new `llm-queue.json` carries `refused` (incomplete or invalid file), relaunch the explorer (then the decider) for that item with the refusal text and the missing ids,
+   and merge again; at most two rounds. What is still refused after that is reported as is (the report keeps the prudent grid verdict, marked provisional).
    Pass the `model` parameter explicitly when launching them. These agents only read the project and write their own JSON file.
    If an agent fails, leave its file absent: the report keeps the grid verdict, marked provisional.
 

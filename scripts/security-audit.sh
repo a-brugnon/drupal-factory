@@ -31,13 +31,17 @@ export STATE_DIR PROD_BRANCH="${PROD_BRANCH:-}" PROJECT_NAME="${PROJECT_NAME:-}"
   CONFIG_SYNC_DIR="${CONFIG_SYNC_DIR:-config/sync}"
 export SECURITY_EPIC="${SECURITY_EPIC:-}" SECURITY_IGNORE_PACKAGES="${SECURITY_IGNORE_PACKAGES:-}" SECURITY_WATCH_PACKAGES="${SECURITY_WATCH_PACKAGES:-}" \
   SECURITY_KNOWN_EXPLOITED="${SECURITY_KNOWN_EXPLOITED:-}" SECURITY_FAIL_ON="${SECURITY_FAIL_ON:-}" SECURITY_GRID_FILE="${SECURITY_GRID_FILE:-}" \
-  SECURITY_CUSTOM_PATHS="${SECURITY_CUSTOM_PATHS:-}" SECURITY_DEPLOY_PATHS="${SECURITY_DEPLOY_PATHS:-}" SECURITY_PATCHES_DIR="${SECURITY_PATCHES_DIR:-}" SECURITY_CI_PATHS="${SECURITY_CI_PATHS:-}" \
+  SECURITY_CUSTOM_PATHS="${SECURITY_CUSTOM_PATHS:-}" SECURITY_DEPLOY_PATHS="${SECURITY_DEPLOY_PATHS:-}" SECURITY_PATCHES_DIR="${SECURITY_PATCHES_DIR:-}" SECURITY_CI_PATHS="${SECURITY_CI_PATHS:-}" SECURITY_UNBLOCK_DEPTH="${SECURITY_UNBLOCK_DEPTH:-}" \
   SECURITY_CACHE_TTL_DAYS="${SECURITY_CACHE_TTL_DAYS:-}"
 
-emit() { # emit <status> <message> [extra args]: real-time event, only when the dashboard is on and a profile exists
-  [ "$HAVE_PROFILE" = 1 ] && [ "${DASHBOARD:-on}" != "off" ] || return 0
+emit() { # emit <status> <message> [extra args]: real-time event, unless DASHBOARD="off" (works without a profile too)
+  [ "${DASHBOARD:-on}" != "off" ] || return 0
   local status="$1" msg="$2"; shift 2
-  bash "$HERE/emit-event.sh" security-audit --status "$status" --agent module-security-audit "$@" "$msg" >/dev/null 2>&1 || true
+  if [ "$HAVE_PROFILE" = 1 ]; then
+    bash "$HERE/emit-event.sh" security-audit --status "$status" --agent module-security-audit "$@" "$msg" >/dev/null 2>&1 || true
+  else
+    python3 -I "$HERE/dashboard.py" emit security-audit --status "$status" --agent module-security-audit "$@" "$msg" >/dev/null 2>&1 || true
+  fi
 }
 
 case "${1:-}" in

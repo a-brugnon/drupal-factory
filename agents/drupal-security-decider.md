@@ -14,6 +14,12 @@ command (`git show`, `git grep`, `jq`) to check a decisive proof, nothing else. 
 - the verdict grid (`security-audit/verdict-grid.json`: read its `_doc` and the adjustments: it is the project's policy),
 - the explorer's file (`exploration_file`), when there is one.
 
+## You cannot conclude on an incomplete file
+Before anything else, check that the explorer's file has, for EVERY id of `must_verify_ids`, a status `verified` or `unverifiable` with proof (and a `why` when unverifiable).
+If one is missing, do NOT write a decision: write nothing, and reply `INCOMPLETE: <ids>` so that the explorer is relaunched on those ids (the script would refuse the decision anyway).
+If an advisory is `unverifiable`, your reasons must restate why (the data that is missing) and the verdict stays prudent: never below `demain` (the grid's `prudent_floor`).
+Copy no status you did not read: you may re-check one decisive proof yourself.
+
 ## How to decide
 Levels (informative delays, not deadlines): `maintenant` (public exploit known, or a critical flaw proven reachable by an anonymous visitor or on sensitive data),
 `demain` (important, but not to patch the same evening: Drupal fixes ship in the evening, French time), `semaine-prochaine`, `rien-a-faire-urgent`.

@@ -73,10 +73,22 @@
     {"id": "watched", "when": {"watched": true}, "delta": 1,
      "text": "Paquet à surveiller (SECURITY_WATCH_PACKAGES)."}
   ],
+  "unblock": {
+    "_doc": [
+      "RULE (generic, no package name anywhere): when the fix of a vulnerable package is refused by the constraint of one or more installed parent packages,",
+      "the auditor looks, for each blocking parent, for the lowest published version that (1) allows the fix and (2) stays compatible with the installed core,",
+      "the declared PHP platform and the constraints on the other installed packages. If it finds one for every blocking parent, the action becomes COMPOSITE:",
+      "one record (one ticket) listing the packages to update together, with blocked_by, unblock_with (list, with versions), a composite command, a --dry-run of the whole set,",
+      "and the cumulated risk (major jump of each, direct usage in custom code, local patches). The severity of the action stays that of the advisories of the vulnerable package;",
+      "the risk of the parents never raises the criticality but is written in the reasons. If one blocking parent has no compatible version, the action is blocked, with the faulty constraint.",
+      "A new parent version may itself be refused by ITS parents: the search recurses up to max_depth (SECURITY_UNBLOCK_DEPTH overrides it), with cycle detection."
+    ],
+    "max_depth": 3
+  },
   "fix_risk": {
-    "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint, or a local patch on the package. medium = custom code uses the package, or a minor jump, or the fix pulls other packages. low = otherwise.",
+    "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint (and no unblocking version found), or a local patch on the package. medium = custom code uses the package, or a minor jump, or the fix pulls other packages, or the fix needs its blocking parent package updated too. low = otherwise.",
     "high_if": ["major_jump", "fix_blocked", "local_patches"],
-    "medium_if": ["custom_usage", "minor_jump", "collateral_updates"]
+    "medium_if": ["custom_usage", "minor_jump", "collateral_updates", "unblock_update"]
   },
   "llm": {
     "_doc": "Which actions get a targeted analysis. explore = Sonnet reads the code (exposure). decide = the most capable model (Fable) takes the final decision. The script settles everything else.",
@@ -90,6 +102,12 @@
     ],
     "ambiguous_classes": ["xss", "access-bypass", "ssrf", "csrf", "info-disclosure", "injection", "path-traversal", "rce", "ssti", "deserialization", "sqli"],
     "_ambiguous_doc": "ambiguous = the exposure decides (the script cannot tell if the route is reachable): a worst advisory has one of ambiguous_classes, or the severity is unknown, and the package is enabled or used.",
+    "must_verify": {
+      "_doc": "No critical advisory is left 'unverified'. For EVERY advisory that is critical, or whose class is listed here, the explorer must state a status (verified | unverifiable) with proof and the reachable_by value; unverifiable needs a reason (missing data, for example the production configuration). The script refuses a decision while one of them has no status, and a decision cannot go below the level 'prudent_floor' while one is unverifiable.",
+      "severity": ["critical"],
+      "classes": ["rce", "ssti", "deserialization", "sqli", "path-traversal", "access-bypass"],
+      "prudent_floor": "demain"
+    },
     "models": {"explore": "sonnet", "decide": "fable"}
   },
   "exit_code": {

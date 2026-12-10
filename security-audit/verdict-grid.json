@@ -4,23 +4,23 @@
     "A project can point to its own copy with SECURITY_GRID_FILE in .drupal-factory/profile.env.",
     "How a verdict is computed (security-audit.py, no LLM): start from base_level[severity of the worst advisory of the action],",
     "then add the delta of every adjustment whose `when` matches, then clamp to the ladder. The result is the grid verdict.",
-    "The delays are informative, not deadlines: 'demain' = important, but not to patch the same evening (Drupal fixes ship in the evening, French time).",
+    "The delays are informative, not deadlines: 'tomorrow' = important, but not to patch the same evening (Drupal fixes ship in the evening, French time).",
     "`when` keys (all must match): scope (prod|dev), dev_deployed (yes|no|unknown), drupal_enabled (true|false|null), kind (drupal-module|drupal-theme|drupal-core|library|tool),",
     "severity_at_least / severity_at_most (low|moderate|high|critical), class_any (some worst advisory has one of these classes), class_all (every advisory of the action is in these classes),",
     "fix_risk (low|medium|high), known_exploited (bool), watched (bool), custom_usage (bool), transitive (bool), fix_blocked (bool), only_current_branch (bool), ambiguous (bool), via_active (bool: the package is reached through something really in use).",
     "An adjustment may carry a `floor`: that rule alone never pushes the level under it.",
     "Anything the script cannot settle (is the vulnerable route reachable by an anonymous visitor? sensitive data?) goes to the targeted analysis (llm.when_any)."
   ],
-  "levels": ["rien-a-faire-urgent", "semaine-prochaine", "demain", "maintenant"],
-  "labels_fr": {
-    "maintenant": "Maintenant",
-    "demain": "Demain",
-    "semaine-prochaine": "Semaine prochaine",
-    "rien-a-faire-urgent": "Rien d'urgent"
+  "levels": ["not-urgent", "next-week", "tomorrow", "now"],
+  "labels": {
+    "now": "Now",
+    "tomorrow": "Tomorrow",
+    "next-week": "Next week",
+    "not-urgent": "Not urgent"
   },
   "severity_order": ["unknown", "low", "moderate", "high", "critical"],
-  "severity_labels_fr": {
-    "critical": "Critique", "high": "Haute", "moderate": "Moyenne", "low": "Faible", "unknown": "Inconnue"
+  "severity_labels": {
+    "critical": "Critical", "high": "High", "moderate": "Moderate", "low": "Low", "unknown": "Unknown"
   },
   "severity_from_title": [
     {"pattern": "\\bhighly critical\\b", "severity": "critical"},
@@ -45,33 +45,33 @@
     {"id": "dos", "pattern": "denial of service|\\bDoS\\b|ReDoS|super-linear|catastrophic backtracking|unbounded|\\bCPU\\b|cost[s]? [0-9.]+ ?s"}
   ],
   "base_level": {
-    "critical": "demain",
-    "high": "demain",
-    "moderate": "semaine-prochaine",
-    "low": "rien-a-faire-urgent",
-    "unknown": "semaine-prochaine"
+    "critical": "tomorrow",
+    "high": "tomorrow",
+    "moderate": "next-week",
+    "low": "not-urgent",
+    "unknown": "next-week"
   },
   "adjustments": [
     {"id": "not-enabled", "when": {"drupal_enabled": false}, "delta": -2,
-     "text": "Le module/thème Drupal est installé mais n'est pas activé dans la configuration exportée (core.extension)."},
+     "text": "The Drupal module/theme is installed but not enabled in the exported configuration (core.extension)."},
     {"id": "dev-not-deployed", "when": {"scope": "dev", "dev_deployed": "no"}, "delta": -2,
-     "text": "Paquet de développement, et le déploiement installe sans les paquets dev (--no-dev) : il n'arrive pas en production."},
+     "text": "Development package, and the deployment installs without dev packages (--no-dev): it does not reach production."},
     {"id": "dev-maybe-deployed", "when": {"scope": "dev", "dev_deployed": ["yes", "unknown"]}, "delta": -1,
-     "text": "Paquet de développement, mais un composer install sans --no-dev l'embarque (ou le déploiement n'a pas pu être établi) : moins exposé qu'un paquet de production, pas écarté."},
+     "text": "Development package, but a composer install without --no-dev ships it (or the deployment could not be established): less exposed than a production package, not ruled out."},
     {"id": "known-exploit", "when": {"known_exploited": true}, "delta": 2,
-     "text": "Exploit public connu (déclaré dans SECURITY_KNOWN_EXPLOITED ou par l'analyse ciblée)."},
+     "text": "Known public exploit (declared in SECURITY_KNOWN_EXPLOITED or by the targeted analysis)."},
     {"id": "critical-code-exec-enabled", "when": {"severity_at_least": "critical", "class_any": ["rce", "ssti", "deserialization", "sqli"], "drupal_enabled": true}, "delta": 1,
-     "text": "Faille critique d'exécution de code / injection dans un module activé : provisoirement traitée comme exposée tant que l'analyse ciblée n'a pas prouvé le contraire."},
+     "text": "Critical code execution / injection flaw in an enabled module: provisionally treated as exposed until the targeted analysis proves otherwise."},
     {"id": "critical-code-exec-core", "when": {"severity_at_least": "critical", "class_any": ["rce", "ssti", "deserialization", "sqli"], "kind": "drupal-core"}, "delta": 1,
-     "text": "Faille critique d'exécution de code / injection dans le coeur, toujours chargé."},
-    {"id": "availability-only", "when": {"class_all": ["dos"]}, "delta": -1, "floor": "semaine-prochaine",
-     "text": "Tous les avis sont des dénis de service (disponibilité seule, pas de perte de confidentialité ni d'intégrité)."},
+     "text": "Critical code execution / injection flaw in core, which is always loaded."},
+    {"id": "availability-only", "when": {"class_all": ["dos"]}, "delta": -1, "floor": "next-week",
+     "text": "All advisories are denial of service (availability only, no loss of confidentiality or integrity)."},
     {"id": "library-unused", "when": {"kind": "library", "custom_usage": false, "transitive": true, "via_active": false, "severity_at_most": "moderate"}, "delta": -1,
-     "text": "Bibliothèque transitive, aucun usage dans le code custom, gravité moyenne ou moins : la route d'exposition passe par un autre paquet."},
-    {"id": "fix-risk-high", "when": {"severity_at_most": "moderate", "fix_risk": "high"}, "delta": -1, "floor": "semaine-prochaine",
-     "text": "Correctif risqué (saut majeur, correctif bloqué, patchs locaux ou API utilisée par le code custom) et gravité non critique : on prend le temps de le tester."},
+     "text": "Transitive library, no usage in custom code, moderate severity or lower: the exposure route goes through another package."},
+    {"id": "fix-risk-high", "when": {"severity_at_most": "moderate", "fix_risk": "high"}, "delta": -1, "floor": "next-week",
+     "text": "Risky fix (major jump, blocked fix, local patches or API used by custom code) and non-critical severity: take the time to test it."},
     {"id": "watched", "when": {"watched": true}, "delta": 1,
-     "text": "Paquet à surveiller (SECURITY_WATCH_PACKAGES)."}
+     "text": "Watched package (SECURITY_WATCH_PACKAGES)."}
   ],
   "unblock": {
     "_doc": [
@@ -86,8 +86,8 @@
     "max_depth": 3
   },
   "ceilings": [
-    {"id": "not-in-production", "when": {"only_current_branch": true}, "max_level": "demain",
-     "text": "pas en production, à corriger avant le merge : la faille n'est que sur la branche courante, jamais « Maintenant »."}
+    {"id": "not-in-production", "when": {"only_current_branch": true}, "max_level": "tomorrow",
+     "text": "not in production, to fix before the merge: the flaw is only on the current branch, never \"Now\"."}
   ],
   "_ceilings_doc": [
     "CAP rule, applied AFTER every raise (known exploit, code execution...) and also to the decision of the targeted analysis (the script refuses a verdict above it).",
@@ -98,15 +98,15 @@
     "_doc": [
       "CAP rule from the REAL reachability of the flaw (the explorer's `reachable_by`), generic: no role or package name here. Keys of `ceilings` are reachability classes.",
       "anonymous (and any open-registration account): no ceiling. unknown, unverifiable, none or missing proof: no ceiling (prudence unchanged).",
-      "authenticated = an account without a trusted role, trusted = a role listed in SECURITY_TRUSTED_ROLES (contributor...), admin = an administrative permission (`restrict access`): an administrator can already do everything.",
+      "authenticated = an account without a trusted role, trusted = a role listed in SECURITY_TRUSTED_ROLES (contributor...), admin = an administrative permission (`restrict access`): whoever holds it can already do everything.",
       "It only plays when the reachability is `verified` (with a proof) for EVERY advisory of the maximal severity of the action: the most exposed one wins (one advisory reachable by an anonymous visitor cancels the cap).",
       "`authenticated` is capped only when the exported config proves registration is NOT open to any visitor (user.settings register, exploration `registration.open` false + evidence); open registration = anonymous, unknown = no cap.",
       "Applied after every raise, cumulated with `ceilings` (the lowest wins); the targeted decision above it is refused; the level before the cap stays in verdict.uncapped_level."
     ],
     "ceilings": {
-      "authenticated": {"max_level": "demain", "text": "exige un compte authentifié sans rôle de confiance : pas atteignable par un anonyme, jamais « Maintenant »."},
-      "trusted": {"max_level": "demain", "text": "exige un compte de confiance (rôle de SECURITY_TRUSTED_ROLES) : jamais « Maintenant »."},
-      "admin": {"max_level": "semaine-prochaine", "text": "exige une permission d'administration : un administrateur peut déjà tout faire."}
+      "authenticated": {"max_level": "tomorrow", "text": "requires an authenticated account without a trusted role: not reachable by an anonymous visitor, never \"Now\"."},
+      "trusted": {"max_level": "tomorrow", "text": "requires a trusted account (a role of SECURITY_TRUSTED_ROLES): never \"Now\"."},
+      "admin": {"max_level": "next-week", "text": "requires an administrative permission: whoever holds it can already do everything."}
     }
   },
   "fix_risk": {
@@ -130,13 +130,13 @@
       "_doc": "No critical advisory is left 'unverified'. For EVERY advisory that is critical, or whose class is listed here, the explorer must state a status (verified | unverifiable) with proof and the reachable_by value; unverifiable needs a reason (missing data, for example the production configuration). The script refuses a decision while one of them has no status, and a decision cannot go below the level 'prudent_floor' while one is unverifiable.",
       "severity": ["critical"],
       "classes": ["rce", "ssti", "deserialization", "sqli", "path-traversal", "access-bypass"],
-      "prudent_floor": "demain"
+      "prudent_floor": "tomorrow"
     },
     "models": {"explore": "sonnet", "decide": "fable"}
   },
   "exit_code": {
-    "_doc": "0 = no action at or above fail_on_level; 10 = at least one at or above, none 'maintenant'; 20 = at least one 'maintenant'; 3 = the audit itself failed (composer or network); 2 = bad setup. Overridable by SECURITY_FAIL_ON in the profile.",
-    "fail_on_level": "demain"
+    "_doc": "0 = no action at or above fail_on_level; 10 = at least one at or above, none 'now'; 20 = at least one 'now'; 3 = the audit itself failed (composer or network); 2 = bad setup. Overridable by SECURITY_FAIL_ON in the profile.",
+    "fail_on_level": "tomorrow"
   },
   "cache": {"ttl_days": 7}
 }

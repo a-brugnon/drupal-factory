@@ -61,11 +61,11 @@ Write the JSON file named in the brief (`exploration_file`), exactly:
   "registration": {"open": true, "evidence": ["config/sync/user.settings.yml:N => register: visitors"]},
   "sensitive_data": "yes|no|unknown",
   "feature_used": "yes|no|unknown",
-  "summary": "two or three sentences, in French",
+  "summary": "two or three sentences, in English",
   "per_advisory": [{"id": "...", "status": "verified|unverifiable", "reachable_by": "anonymous|authenticated|trusted|admin|none|unknown",
-                    "why": "only when unverifiable: what data is missing and where it would be", "note": "...", "evidence": ["file:line or command => value"]}],
+                    "why": "only when unverifiable: what data is missing and where it would be (in English)", "note": "... (English)", "evidence": ["file:line or command => value"]}],
   "evidence": ["file:line or command => value", "..."]
 }
 ```
 `advisory_ids` must list every advisory of the brief, and `per_advisory` must hold an entry (status, reachable_by, non-empty evidence, `why` if unverifiable) for every id of `must_verify_ids`
-(the script refuses the file otherwise, and refuses any decision until it is complete). `registration` is required as soon as one advisory is `authenticated` (`open`: true | false | "unknown"). Then reply with one line: the path written.
+(the script refuses the file otherwise, and refuses any decision until it is complete). `registration` is required as soon as one advisory is `authenticated` (`open`: true | false | "unknown"). Write `summary`, `why`, `note` and the commentary of the evidence in ENGLISH (everything the plugin produces is in English; quote project files verbatim). Then reply with one line: the path written.

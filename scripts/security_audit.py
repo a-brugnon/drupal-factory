@@ -31,11 +31,11 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # Version of the verdict LOGIC of this file. INCREMENT IT whenever a change alters a verdict (triage, ceilings, raises, validation of the
 # analyses...): every cached verdict signed with another version is stale and recomputed. The prompts of the two analysis agents are
 # hashed too (see rules_sha), the grid has its own hash.
-RULES_VERSION = 1
+RULES_VERSION = 2
 HERE = Path(__file__).resolve().parent
 AGENTS_DIR = HERE.parent / "agents"
 RULES_AGENT_FILES = ("drupal-security-explorer.md", "drupal-security-decider.md")
@@ -288,7 +288,7 @@ def load_grid(path=None):
     grid = json.loads(text)
     grid["_sha"] = sha(text)[:16]
     grid["_path"] = str(path)
-    for key in ("levels", "base_level", "adjustments", "severity_order", "classes", "llm", "labels_fr"):
+    for key in ("levels", "base_level", "adjustments", "severity_order", "classes", "llm", "labels"):
         if key not in grid:
             raise ValueError(f"verdict grid {path}: missing '{key}'")
     for lv in grid["base_level"].values():
@@ -309,8 +309,8 @@ def normalize_severity(grid, raw, title):
             return mapped, "composer"
     for rule in grid["severity_from_title"]:
         if re.search(rule["pattern"], title or "", re.I):
-            return rule["severity"], "titre"
-    return "unknown", "aucune"
+            return rule["severity"], "title"
+    return "unknown", "none"
 
 
 def classify(grid, title):
@@ -462,11 +462,11 @@ class Branch:
         """(True|False|None, [matched machine names], why)."""
         kind = self.kind(name)
         if kind == "drupal-core":
-            return True, ["core"], "le coeur est toujours chargé"
+            return True, ["core"], "core is always loaded"
         if kind not in ("drupal-module", "drupal-theme"):
-            return None, [], "paquet PHP, pas un module Drupal"
+            return None, [], "PHP package, not a Drupal module"
         if self.extension is None:
-            return None, [], f"{self.extension_path} introuvable sur la branche"
+            return None, [], f"{self.extension_path} not found on the branch"
         project = self.project_name(name)
         others = {self.project_name(n) for n in self.pkgs if n != name and self.kind(n) in ("drupal-module", "drupal-theme")}
         section = "theme" if kind == "drupal-theme" else "module"
@@ -524,7 +524,7 @@ class Branch:
         slug = name.split("/", 1)[-1]
         for f in self.source.ls(self.cfg["patches_dir"]):
             if re.search(rf"(^|[/_.-]){re.escape(slug)}([/_.-]|$)", f) and not any(r["path"] == f for r in res):
-                res.append({"description": "fichier dans " + self.cfg["patches_dir"], "path": f, "source": "dossier patches"})
+                res.append({"description": "file in " + self.cfg["patches_dir"], "path": f, "source": "patches directory"})
         return res
 
     def _deploy_info(self):
@@ -567,7 +567,7 @@ def composer_dry_run(branch, pkg, timeout=180, with_deps=False, pins=None):
     cmd = ["composer", "update", *pkgs, *(["--with-dependencies"] if with_deps else []),
            *[x for k, v in sorted(pins.items()) for x in ("--with", f"{k}:{v}")],
            "--dry-run", "--no-scripts", "--no-plugins", "--no-interaction", "--no-audit", "--no-progress", "--ignore-platform-reqs"]
-    info = {"command": " ".join(cmd) + "  (copie temporaire de composer.json/composer.lock de la branche)", "ok": False, "upgrades": [],
+    info = {"command": " ".join(cmd) + "  (temporary copy of the branch composer.json/composer.lock)", "ok": False, "upgrades": [],
             "installs": [], "removals": [], "pins": pins, "nothing_to_modify": False, "error": None}
     tmp = tempfile.mkdtemp(prefix="drupal-factory-dryrun-")
     try:
@@ -582,9 +582,9 @@ def composer_dry_run(branch, pkg, timeout=180, with_deps=False, pins=None):
         if r.returncode != 0:
             info["error"] = "\n".join(l for l in out.splitlines() if l.strip())[:600]
     except FileNotFoundError:
-        info["error"] = "composer introuvable"
+        info["error"] = "composer not found"
     except subprocess.TimeoutExpired:
-        info["error"] = f"délai dépassé ({timeout}s)"
+        info["error"] = f"timed out ({timeout}s)"
     except OSError as e:
         info["error"] = str(e)
     finally:
@@ -632,7 +632,7 @@ def collateral_of(sim, own):
         down = (vcmp(u["to"], u["from"]) or 0) < 0
         jump = jump_kind(u["to"], u["from"]) if down else jump_kind(u["from"], u["to"])
         out.append({"package": u["package"], "type": "downgraded" if down else "upgraded", "from": u["from"], "to": u["to"], "jump": jump,
-                    "major": jump == "majeur"})
+                    "major": jump == "major"})
     for u in sim.get("installs") or []:
         if u["package"] not in own:
             out.append({"package": u["package"], "type": "installed", "from": None, "to": u["to"], "jump": None, "major": False})
@@ -657,9 +657,9 @@ def composer_show(branch, name, version=None, timeout=120):
             return {"error": ((r.stderr or r.stdout).strip()[:300] or f"composer show exit {r.returncode}")}
         return {"versions": data.get("versions") or [], "requires": data.get("requires") or {}}
     except FileNotFoundError:
-        return {"error": "composer introuvable"}
+        return {"error": "composer not found"}
     except subprocess.TimeoutExpired:
-        return {"error": f"délai dépassé ({timeout}s)"}
+        return {"error": f"timed out ({timeout}s)"}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -722,17 +722,17 @@ def resolve_unblocks(branch, pkg, target, max_depth, chain=(), depth=1):
         if dep not in branch.pkgs:  # composer.json itself
             if depth > 1:
                 continue  # a parent's new version outside composer.json's range: reported through root_allows (composer require)
-            unresolved.append(dict(blocker, reason="contrainte de composer.json à élargir à la main"))
+            unresolved.append(dict(blocker, reason="composer.json constraint to widen by hand"))
             continue
         if dep in chain or dep == pkg:
-            unresolved.append(dict(blocker, reason=f"cycle de dépendances ({' -> '.join(list(chain) + [pkg, dep])})"))
+            unresolved.append(dict(blocker, reason=f"dependency cycle ({' -> '.join(list(chain) + [pkg, dep])})"))
             continue
         if depth > max_depth:
-            unresolved.append(dict(blocker, reason=f"profondeur maximale ({max_depth}) dépassée"))
+            unresolved.append(dict(blocker, reason=f"maximum depth ({max_depth}) exceeded"))
             continue
         cands = parent_candidates(branch, dep, pkg, target)
         if cands["error"]:
-            unresolved.append(dict(blocker, reason=f"recherche impossible : {cands['error']}"))
+            unresolved.append(dict(blocker, reason=f"search impossible: {cands['error']}"))
             continue
         chosen, sub_un, sub_unres, last_reason = None, [], [], None
         for row in cands["rows"]:
@@ -745,9 +745,9 @@ def resolve_unblocks(branch, pkg, target, max_depth, chain=(), depth=1):
             chosen, sub_un = row, su
             break
         if not chosen:
-            why = "aucune version publiée au-dessus de l'installée n'autorise le correctif en restant compatible (core, PHP, autres contraintes)"
+            why = "no published version above the installed one allows the fix while staying compatible (core, PHP, other constraints)"
             if last_reason:
-                why = "les versions qui autorisent le correctif sont elles-mêmes refusées par leurs parents : " + "; ".join(
+                why = "the versions that allow the fix are themselves refused by their parents: " + "; ".join(
                     f"{x['by']} {x['constraint']} ({x['reason']})" for x in last_reason)
             unresolved.append(dict(blocker, reason=why, checked=cands["rows"]))
             continue
@@ -770,12 +770,12 @@ def resolve_unblocks(branch, pkg, target, max_depth, chain=(), depth=1):
 # ---------------------------------------------------------------------------------------------------------------
 def jump_kind(installed, target):
     if not target or vparse(installed) is None or vparse(target) is None:
-        return "inconnu" if target else "aucun"
+        return "unknown" if target else "none"
     if major(target) > major(installed):
-        return "majeur"
+        return "major"
     if minor(target) > minor(installed):
-        return "mineur"
-    return "correctif"
+        return "minor"
+    return "patch"
 
 
 def slug_of(pkg):
@@ -809,7 +809,7 @@ def triage_branch(branch, pkg, dry_run, lookup=False):
         elif dr.get("error"):
             reachable = None
     if reachable is False and not blocked and dr and dr.get("nothing_to_modify"):
-        blocked.append({"by": "composer.json / contraintes du lock", "version": None, "constraint": "la simulation ne modifie rien"})
+        blocked.append({"by": "composer.json / lock constraints", "version": None, "constraint": "the simulation changes nothing"})
     unblock = None
     unblock_dry = None
     if blocked and lookup and target:
@@ -940,10 +940,10 @@ def exposure_ceiling(grid, action, exploration, trusted_roles=()):
             r = "authenticated"
         if r == "authenticated":
             if reg.get("open") is True:
-                return None, ("Inscription ouverte à tout visiteur : un compte authentifié équivaut à un accès anonyme, aucun plafond d'exposition ("
+                return None, ("Registration open to any visitor: an authenticated account is equivalent to anonymous access, no exposure ceiling ("
                               + "; ".join(str(e) for e in (reg.get("evidence") or [])[:2]) + ").")
             if reg.get("open") is not False or not reg.get("evidence"):
-                return None, "Inscription non établie (configuration user.settings absente ou sans preuve) : un compte authentifié reste traité comme inconnu, aucun plafond."
+                return None, "Registration not established (user.settings configuration missing or without proof): an authenticated account stays treated as unknown, no ceiling."
         if r not in table:
             return None, None
         found.append(r)
@@ -960,9 +960,9 @@ def risk_of_fix(grid, flags):
     high = [f for f in spec["high_if"] if flags.get(f)]
     med = [f for f in spec["medium_if"] if flags.get(f)]
     labels = {
-        "major_jump": "saut de version majeure", "fix_blocked": "correctif bloqué par une contrainte", "local_patches": "patch local à rejouer",
-        "custom_usage": "API utilisée par le code custom", "minor_jump": "saut de version mineure", "collateral_updates": "le correctif met à jour d'autres paquets",
-        "collateral_added": "le correctif ajoute, retire ou rétrograde des paquets", "collateral_major": "le correctif fait un saut de version majeure sur un autre paquet", "unblock_update": "le correctif exige aussi de mettre à jour le paquet parent qui le bloque",
+        "major_jump": "major version jump", "fix_blocked": "fix blocked by a constraint", "local_patches": "local patch to replay",
+        "custom_usage": "API used by custom code", "minor_jump": "minor version jump", "collateral_updates": "the fix updates other packages",
+        "collateral_added": "the fix adds, removes or downgrades packages", "collateral_major": "the fix makes a major version jump on another package", "unblock_update": "the fix also requires updating the parent package that blocks it",
     }
     if high:
         return "high", [labels[f] for f in high + med]
@@ -1074,10 +1074,10 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
                 if pa:
                     blocker_patches.setdefault(r, {})[x["package"]] = pa
         flags = {
-            "major_jump": any(per[r]["jump"] == "majeur" for r in roles),
-            "minor_jump": any(per[r]["jump"] == "mineur" for r in roles),
+            "major_jump": any(per[r]["jump"] == "major" for r in roles),
+            "minor_jump": any(per[r]["jump"] == "minor" for r in roles),
             "unblock_update": any(blocked_role(r) and resolved_role(r) for r in roles),
-            "parents_major_jump": any(x["jump"] == "majeur" for x in unblock_with),
+            "parents_major_jump": any(x["jump"] == "major" for x in unblock_with),
             "parents_custom_usage": any(v["hit_count"] for d in blocker_usage.values() for v in d.values()),
             "parents_local_patches": bool(blocker_patches),
             "fix_blocked": any(blocked_role(r) and not resolved_role(r) for r in roles),
@@ -1136,16 +1136,17 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
             "installed": {r: per[r]["installed"] for r in roles},
             "target": target,
             "fix_bounds": sorted({b for r in roles for b in per[r]["fix_bounds"]}, key=lambda v: vparse(v) or ((0,), 0, 0)),
-            "jump": "majeur" if flags["major_jump"] else ("mineur" if flags["minor_jump"] else ("correctif" if target else "aucun")),
+            "jump": "major" if flags["major_jump"] else ("minor" if flags["minor_jump"] else ("patch" if target else "none")),
             "advisory_count": len(advs),
             "severity_max": worst,
             "classes": all_classes,
             "advisories": advs,
             "per_branch": per,
             "triage": {
-                "scope_note": ("paquet de développement (require-dev)" if dev else "paquet de production (require)")
-                              + (" transitif" if transitive else " direct"),
+                "scope_note": ("development package (require-dev)" if dev else "production package (require)")
+                              + (", transitive" if transitive else ", direct"),
                 "drupal_enabled": enabled, "enabled_modules": matched, "enabled_why": enabled_why,
+                "drupal_modules": sorted(set(matched) | ({mb.project_name(pkg)} if kind in ("drupal-module", "drupal-theme") else set())),
                 "custom_usage": {r: {k: usage[r][k] for k in ("hit_count", "files", "hits", "config_object_count", "config_objects")} for r in roles},
                 "patches": {r: patches[r] for r in roles}, "collateral_patches": collateral_patched,
                 "chains": {r: via[r] for r in roles}, "blocker_usage": blocker_usage, "blocker_patches": blocker_patches, "via_active": via_active, "via_notes": via_notes,
@@ -1170,7 +1171,7 @@ def _command(pkg, flags, unblocks, pins=None):
         if wide:
             req = " ".join(f"{u['package']}:{u['constraint']}" for u in wide)
             return (f"composer require {req} -W && composer update {' '.join(names)} --with-dependencies{withs}"
-                    f"  (composer.json doit être élargi pour : {', '.join(u['package'] for u in wide)})")
+                    f"  (composer.json must be widened for: {', '.join(u['package'] for u in wide)})")
         return f"composer update {' '.join(names)} --with-dependencies{withs}"
     return f"composer update {pkg}" + (" --with-dependencies" if flags["collateral_updates"] else "") + withs
 
@@ -1183,13 +1184,13 @@ def _via_status(grid, branches, roles, via, pkg, direct):
         for root, chain in via[r].items():
             rk = b.kind(b.resolve(root) or root)
             if rk == "drupal-core":
-                state, why = True, "coeur"
+                state, why = True, "core"
             elif rk in ("drupal-module", "drupal-theme"):
                 state, _, why = b.enabled(b.resolve(root))
-                why = "module activé" if state else ("module non activé" if state is False else "activation inconnue")
+                why = "module enabled" if state else ("module not enabled" if state is False else "activation unknown")
             else:
                 u = b.usage(b.resolve(root)) if b.resolve(root) else {"hit_count": 0}
-                state, why = (u["hit_count"] > 0), ("utilisé dans le code custom" if u["hit_count"] else "aucun usage custom trouvé")
+                state, why = (u["hit_count"] > 0), ("used in custom code" if u["hit_count"] else "no custom usage found")
                 if root in ("composer/installers", "cweagans/composer-patches") or not state:
                     pass
             notes.append(f"{r}: {' -> '.join(chain)} ({why})")
@@ -1203,100 +1204,100 @@ def _via_status(grid, branches, roles, via, pkg, direct):
 # ---------------------------------------------------------------------------------------------------------------
 # Verdict assembly: grid + targeted analysis + signature
 # ---------------------------------------------------------------------------------------------------------------
-COLLATERAL_FR = {"installed": "ajouté", "upgraded": "mis à jour", "downgraded": "rétrogradé", "removed": "retiré"}
+COLLATERAL_LABEL = {"installed": "added", "upgraded": "updated", "downgraded": "downgraded", "removed": "removed"}
 
 
 def collateral_text(c):
     v = {"installed": f"{c['to']}", "removed": f"{c['from']}"}.get(c["type"], f"{c['from']} -> {c['to']}")
-    return f"{c['package']} {COLLATERAL_FR[c['type']]} ({v})" + (", saut majeur" if c.get("major") else "")
+    return f"{c['package']} {COLLATERAL_LABEL[c['type']]} ({v})" + (", major jump" if c.get("major") else "")
 
 
 def human_reasons(action, grid):
     t, g = action["triage"], action["grid"]
-    sev = grid["severity_labels_fr"]
+    sev = grid["severity_labels"]
     r = []
     worst = [a for a in action["advisories"] if a["severity"] == action["severity_max"]][0]
-    r.append(f"Gravité maximale : {sev[action['severity_max']]} ({worst['title']}). Gravité lue dans "
-             + {"composer": "le champ severity de composer", "titre": "le titre de l'avis (le champ severity de composer est vide)", "aucune": "aucune source (ni champ composer ni titre) : traitée comme inconnue"}[worst["severity_from"]] + ".")
-    r.append(f"{action['advisory_count']} avis, un seul correctif : {action['command']} vers {action['target'] or 'aucune version corrective connue'}"
-             + (f" (correctifs publiés : {', '.join(action['fix_bounds'])})" if len(action['fix_bounds']) > 1 else "") + ".")
+    r.append(f"Maximum severity: {sev[action['severity_max']]} ({worst['title']}). Severity read from "
+             + {"composer": "the severity field of composer", "title": "the advisory title (the composer severity field is empty)", "none": "no source (neither composer field nor title): treated as unknown"}[worst["severity_from"]] + ".")
+    r.append(f"{action['advisory_count']} advisories, a single fix: {action['command']} to {action['target'] or 'no known fixed version'}"
+             + (f" (published fixes: {', '.join(action['fix_bounds'])})" if len(action['fix_bounds']) > 1 else "") + ".")
     r.append(t["scope_note"] + ("." if not action["dev"] else
-             {"no": ". Le déploiement du dépôt installe avec --no-dev : il n'arrive pas en production.",
-              "yes": ". Un composer install sans --no-dev l'embarque (voir les preuves).",
-              "unknown": ". Aucune commande composer install trouvée dans la configuration de déploiement : on ne peut pas exclure qu'il soit embarqué."}.get(action["dev_installed"], ".")))
+             {"no": ". The repository deployment installs with --no-dev: it does not reach production.",
+              "yes": ". A composer install without --no-dev ships it (see the evidence).",
+              "unknown": ". No composer install command found in the deployment configuration: it cannot be ruled out that it is shipped."}.get(action["dev_installed"], ".")))
     if t["drupal_enabled"] is True:
-        r.append(f"Module/thème activé dans la configuration exportée ({', '.join(t['enabled_modules'])}).")
+        r.append(f"Module/theme enabled in the exported configuration ({', '.join(t['enabled_modules'])}).")
     elif t["drupal_enabled"] is False:
-        r.append("Module/thème installé mais absent de core.extension : non activé.")
+        r.append("Module/theme installed but absent from core.extension: not enabled.")
     for role, u in t["custom_usage"].items():
         if u["hit_count"]:
-            r.append(f"Usage dans le code custom sur {role} : {u['hit_count']} occurrence(s) dans {len(u['files'])} fichier(s).")
+            r.append(f"Usage in custom code on {role}: {u['hit_count']} occurrence(s) in {len(u['files'])} file(s).")
         if u["config_object_count"]:
-            r.append(f"{u['config_object_count']} objet(s) de configuration du paquet dans la configuration exportée ({role}).")
+            r.append(f"{u['config_object_count']} configuration object(s) of the package in the exported configuration ({role}).")
     if t["via_notes"] and action["kind"] == "library":
-        r.append("Chaîne de dépendance : " + " ; ".join(t["via_notes"][:3]) + ".")
+        r.append("Dependency chain: " + "; ".join(t["via_notes"][:3]) + ".")
     for role, pa in t["patches"].items():
         if pa:
-            r.append(f"Patch(s) local(aux) sur {action['package']} ({role}) : {', '.join(p['path'] for p in pa)} : à vérifier après la mise à jour.")
+            r.append(f"Local patch(es) on {action['package']} ({role}): {', '.join(p['path'] for p in pa)}: to check after the update.")
     for k in t["collateral_patches"]:
-        r.append(f"Le correctif met aussi à jour {k}, qui a des patchs locaux.")
+        r.append(f"The fix also updates {k}, which has local patches.")
     if action.get("pins"):
-        r.append("Versions épinglées par la simulation (contrainte temporaire --with, composer.json intact) : "
-                 + ", ".join(f"{k} {v}" for k, v in sorted(action["pins"].items())) + " : la plus basse version corrective, pas la dernière publiée.")
+        r.append("Versions pinned by the simulation (temporary --with constraint, composer.json untouched): "
+                 + ", ".join(f"{k} {v}" for k, v in sorted(action["pins"].items())) + ": the lowest fixed version, not the latest published.")
     for pf in action.get("pin_failed") or []:
-        r.append(f"La résolution épinglée ({', '.join(sorted(pf['pins']))}) a échoué sur {pf['branch']} : la simulation sans épingle est annoncée à la place ("
+        r.append(f"The pinned resolution ({', '.join(sorted(pf['pins']))}) failed on {pf['branch']}: the unpinned simulation is announced instead ("
                  + (pf.get("error") or "").splitlines()[0][:160] + ").")
     cl = action.get("collateral") or []
     if cl:
-        r.append("Effets collatéraux annoncés par la simulation : " + "; ".join(collateral_text(c) for c in cl) + ".")
-    if action["jump"] == "majeur":
-        r.append("Saut de version majeure : API potentiellement incompatible.")
+        r.append("Collateral effects announced by the simulation: " + "; ".join(collateral_text(c) for c in cl) + ".")
+    if action["jump"] == "major":
+        r.append("Major version jump: potentially incompatible API.")
     for b in action["blocked_by"]:
-        r.append(f"Contrainte qui empêche de mettre {action['package']} seul à jour : {b['by']}{' ' + b['version'] if b['version'] else ''} impose {b['constraint']}.")
+        r.append(f"Constraint preventing {action['package']} from being updated alone: {b['by']}{' ' + b['version'] if b['version'] else ''} requires {b['constraint']}.")
     for u in action["unblock_with"]:
         row = next((c for c in u["candidates"] if c["version"] == u["version"]), {})
-        r.append(f"Parent à mettre à jour avec le paquet : {u['package']} {u['installed']} -> {u['version']} (contrainte {u['constraint']}), "
-                 f"{'qui débloque ' + u['unblocks'] if u['depth'] == 1 else 'à profondeur ' + str(u['depth']) + ', qui débloque ' + u['unblocks']}"
-                 f" (il exige {u['unblocks']} {row.get('requires_target')}) ; saut {u['jump']}, compatible avec le core et les contraintes installées.")
+        r.append(f"Parent to update with the package: {u['package']} {u['installed']} -> {u['version']} (constraint {u['constraint']}), "
+                 f"{'which unblocks ' + u['unblocks'] if u['depth'] == 1 else 'at depth ' + str(u['depth']) + ', which unblocks ' + u['unblocks']}"
+                 f" (it requires {u['unblocks']} {row.get('requires_target')}); {u['jump']} jump, compatible with core and the installed constraints.")
         if u["root_allows"] is False:
-            r.append(f"La contrainte de composer.json sur {u['package']} ({u['root_constraint']}) devra être élargie.")
+            r.append(f"The composer.json constraint on {u['package']} ({u['root_constraint']}) will have to be widened.")
     if action["unblock_with"]:
-        r.append(f"Action composite (un seul ticket) : {', '.join(action['packages'])} à mettre à jour ensemble ; "
-                 + {True: "confirmé par la simulation composer update --dry-run de l'ensemble.", False: "la simulation de l'ensemble n'est pas concluante : à vérifier.",
-                    None: "simulation de l'ensemble indisponible."}[action["unblock_with"][0]["validated_by_dry_run"]]
-                 + " La gravité reste celle des avis du paquet vulnérable ; le risque des parents figure ici sans élever la criticité.")
+        r.append(f"Composite action (a single ticket): {', '.join(action['packages'])} to update together; "
+                 + {True: "confirmed by the composer update --dry-run simulation of the whole set.", False: "the simulation of the whole set is inconclusive: to check.",
+                    None: "simulation of the whole set unavailable."}[action["unblock_with"][0]["validated_by_dry_run"]]
+                 + " The severity stays that of the advisories of the vulnerable package; the risk of the parents is listed here without raising the criticality.")
         for role, d in t["blocker_usage"].items():
             for pk, bu in d.items():
-                r.append(f"Usage de {pk} dans le code custom ({role}) : "
-                         + (f"{bu['hit_count']} occurrence(s) dans {len(bu['files'])} fichier(s)" if bu["hit_count"] else "aucune occurrence (pas d'appel direct au paquet ni à ses classes)") + ".")
+                r.append(f"Usage of {pk} in custom code ({role}): "
+                         + (f"{bu['hit_count']} occurrence(s) in {len(bu['files'])} file(s)" if bu["hit_count"] else "no occurrence (no direct call to the package or its classes)") + ".")
         for role, d in t["blocker_patches"].items():
             for pk, pa in d.items():
-                r.append(f"Patch(s) local(aux) sur le parent {pk} ({role}) : {', '.join(p['path'] for p in pa)}.")
+                r.append(f"Local patch(es) on the parent {pk} ({role}): {', '.join(p['path'] for p in pa)}.")
     for x in action["unresolved_blockers"]:
-        r.append(f"BLOQUÉ : {x['by']}{' ' + x['version'] if x.get('version') else ''} impose {x['constraint']} ; {x['reason']}.")
+        r.append(f"BLOCKED: {x['by']}{' ' + x['version'] if x.get('version') else ''} requires {x['constraint']}; {x['reason']}.")
     if action["blocked_by"] and action["target"] and not action["unblock_with"] and not action["unresolved_blockers"]:
         for role, p in action["per_branch"].items():
             ub = p.get("unblock")
             if ub is None:
-                r.append(f"Recherche d'un parent débloquant non faite ({role}) : simulation désactivée.")
+                r.append(f"Search for an unblocking parent not done ({role}): simulation disabled.")
     if t["fix_risk_reasons"]:
-        r.append(f"Risque du correctif : {t['fix_risk']} ({', '.join(t['fix_risk_reasons'])}).")
+        r.append(f"Fix risk: {t['fix_risk']} ({', '.join(t['fix_risk_reasons'])}).")
     if action["before_merge"]:
-        r.append("Présent seulement sur la branche courante : à corriger avant le merge (la production n'est pas touchée).")
+        r.append("Present only on the current branch: to fix before the merge (production is not affected).")
     elif action["only_prod"]:
-        r.append("Présent seulement sur la branche de production : déjà corrigé (ou absent) sur la branche courante.")
+        r.append("Present only on the production branch: already fixed (or absent) on the current branch.")
     if t["known_exploited"]:
-        r.append("Exploit public connu pour : " + ", ".join(t["known_exploited"]) + ".")
+        r.append("Known public exploit for: " + ", ".join(t["known_exploited"]) + ".")
     if t["watched"]:
-        r.append("Paquet à surveiller : " + t["watched"])
+        r.append("Watched package: " + t["watched"])
     for a in g["adjustments"]:
-        r.append(f"Grille : {a['text']} ({a['delta']:+d})")
+        r.append(f"Grid: {a['text']} ({a['delta']:+d})")
     if g.get("ceiling"):
         c = g["ceiling"]
         capped = g["uncapped_level"] != g["level"]
-        r.append(f"Plafond « {grid['labels_fr'][c['max_level']]} » : {c['text']}"
-                 + (f" Niveau de la grille avant plafond : {grid['labels_fr'][g['uncapped_level']]}, ramené à {grid['labels_fr'][g['level']]}." if capped else " (le niveau de la grille est déjà sous le plafond)."))
-    r.append(f"Niveau de base {grid['labels_fr'][g['base_level']]} (gravité {sev[action['severity_max']]}), niveau de la grille : {grid['labels_fr'][g['level']]}.")
+        r.append(f"Ceiling \"{grid['labels'][c['max_level']]}\": {c['text']}"
+                 + (f" Grid level before the ceiling: {grid['labels'][g['uncapped_level']]}, brought down to {grid['labels'][g['level']]}." if capped else " (the grid level is already under the ceiling)."))
+    r.append(f"Base level {grid['labels'][g['base_level']]} (severity {sev[action['severity_max']]}), grid level: {grid['labels'][g['level']]}.")
     return r
 
 
@@ -1304,7 +1305,7 @@ def sim_text(sim):
     parts = [f"{x['package']} {x['from']} -> {x['to']}" for x in sim["upgrades"]]
     parts += [f"+ {x['package']} {x['to']}" for x in sim.get("installs") or []]
     parts += [f"- {x['package']} {x['from']}" for x in sim.get("removals") or []]
-    return ", ".join(parts) or "aucune modification"
+    return ", ".join(parts) or "no change"
 
 
 def evidence_of(action):
@@ -1315,36 +1316,36 @@ def evidence_of(action):
     def add(kind, detail, role=None):
         items.append((kind, detail, role))
 
-    add("commande", "composer audit --locked --format=json (par branche, sur une copie de composer.json/composer.lock lue avec git show)")
+    add("command", "composer audit --locked --format=json (per branch, on a copy of composer.json/composer.lock read with git show)")
     for role, p in action["per_branch"].items():
-        add("valeur", f"version installée {p['installed']}, correctif {p['target']}, saut {p['jump']}", role)
+        add("value", f"installed version {p['installed']}, fix {p['target']}, jump {p['jump']}", role)
         for c in t["chains"].get(role, {}).values():
-            add("chaîne", "composer why (lu dans le lock) " + " -> ".join(c), role)
+            add("chain", "composer why (read from the lock) " + " -> ".join(c), role)
         ub = p.get("unblock") or {}
         for u in ub.get("list", []):
-            add("commande", f"composer show -a --format=json {u['package']} [version] (copie temporaire, réseau) => " + "; ".join(
-                (f"{c['version']}: exige {u['unblocks']} {c.get('requires_target')}, core {c.get('core_constraint')}, "
-                 f"{'éligible' if c.get('eligible') else 'refusée'}" + (f" (conflits {c['conflicts']})" if c.get('conflicts') else "")) if "error" not in c else f"{c['version']}: {c['error']}"
+            add("command", f"composer show -a --format=json {u['package']} [version] (temporary copy, network) => " + "; ".join(
+                (f"{c['version']}: requires {u['unblocks']} {c.get('requires_target')}, core {c.get('core_constraint')}, "
+                 f"{'eligible' if c.get('eligible') else 'refused'}" + (f" (conflicts {c['conflicts']})" if c.get('conflicts') else "")) if "error" not in c else f"{c['version']}: {c['error']}"
                 for c in u["checked"]), role)
         ud = p.get("unblock_dry_run")
         if ud:
             ups = sim_text(ud)
-            add("commande", f"{ud['command']} => " + (ups if (ud["ok"] or ud["nothing_to_modify"]) else f"échec : {ud['error']}"), role)
+            add("command", f"{ud['command']} => " + (ups if (ud["ok"] or ud["nothing_to_modify"]) else f"failed: {ud['error']}"), role)
         dr = p["dry_run"]
         if dr:
             ups = sim_text(dr)
-            add("commande", f"{dr['command']} => " + (ups if (dr["ok"] or dr["nothing_to_modify"]) else f"échec : {dr['error']}"), role)
+            add("command", f"{dr['command']} => " + (ups if (dr["ok"] or dr["nothing_to_modify"]) else f"failed: {dr['error']}"), role)
         for d in t["deploy"].get(role, {}).get("lines", []):
-            add("fichier", f"{d['file']}:{d['line']} {d['text']}" + ("" if d["decisive"] else "  (CI ou script de dev : informatif, ne décide pas)"), role)
-    add("fichier", f"{t['enabled_why']} => " + (", ".join(t["enabled_modules"]) or "aucun module correspondant"))
+            add("file", f"{d['file']}:{d['line']} {d['text']}" + ("" if d["decisive"] else "  (CI or dev script: informative, does not decide)"), role)
+    add("file", f"{t['enabled_why']} => " + (", ".join(t["enabled_modules"]) or "no matching module"))
     for role, u in t["custom_usage"].items():
         for f, n, text in u["hits"][:6]:
-            add("fichier", f"{f}:{n} {text}", role)
+            add("file", f"{f}:{n} {text}", role)
         for f in u["config_objects"][:4]:
-            add("fichier", f"configuration {f}", role)
+            add("file", f"configuration {f}", role)
     for role, pa in t["patches"].items():
         for p in pa:
-            add("fichier", f"patch {p['path']} ({p['source']})", role)
+            add("file", f"patch {p['path']} ({p['source']})", role)
     roles = list(action["per_branch"])
     out, seen = [], {}
     for kind, detail, role in items:
@@ -1397,23 +1398,23 @@ def signature_state(cached, current_sig, ttl_days, now, grid_sha):
     """'ok' when the cached verdict can be reused, else the reason why it is stale. ttl_days: None = no age limit, 0 = no cache."""
     sig = cached.get("signature") or {}
     if cached.get("digest") != sign(cached.get("verdict_core"), sig):
-        return "signature invalide (fichier de cache modifié)"
+        return "invalid signature (cache file modified)"
     if sig.get("lock_sha") != current_sig["lock_sha"]:
-        return "composer.lock a changé depuis le verdict"
+        return "composer.lock changed since the verdict"
     if sig.get("advisories_sha") != current_sig["advisories_sha"]:
-        return "l'ensemble des avis a changé depuis le verdict"
+        return "the set of advisories changed since the verdict"
     if sig.get("grid_sha") != grid_sha:
-        return "la grille de verdict a changé depuis le verdict"
+        return "the verdict grid changed since the verdict"
     if sig.get("rules_sha") != current_sig.get("rules_sha"):
-        return "règles du plugin changées (version des règles ou prompts des agents) depuis le verdict"
+        return "plugin rules changed (rules version or agent prompts) since the verdict"
     if ttl_days is not None and ttl_days <= 0:
-        return "TTL à 0 : pas de cache"
+        return "TTL is 0: no cache"
     try:
         age = now - datetime.strptime(sig["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (KeyError, ValueError):
-        return "date de signature illisible"
+        return "unreadable signature date"
     if ttl_days is not None and age > timedelta(days=ttl_days):
-        return f"verdict vieux de plus de {ttl_days} jours"
+        return f"verdict older than {ttl_days} days"
     return "ok"
 
 
@@ -1452,44 +1453,44 @@ def check_statuses(grid, action, exploration):
         rows.append({"id": a["id"], "title": a["title"], "status": x["status"], "reachable_by": x["reachable_by"],
                      "why": x.get("why"), "evidence": ev if isinstance(ev, list) else [ev]})
     if missing:
-        return False, "avis critique sans statut vérifié/non vérifiable avec preuve (et raison si non vérifiable) : " + ", ".join(missing), rows
+        return False, "critical advisory without a verified/unverifiable status with proof (and a reason if unverifiable): " + ", ".join(missing), rows
     return True, "", rows
 
 
 def validate_llm(grid, kind, data, action, exploration=None, trusted_roles=None):
     """Returns (ok, why). A verdict without reasons and evidence is refused; so is one that leaves a critical advisory without status."""
     if not isinstance(data, dict):
-        return False, "pas un objet JSON"
+        return False, "not a JSON object"
     ids = sorted(data.get("advisory_ids") or [])
     if ids != sorted(a["id"] for a in action["advisories"]):
-        return False, "avis analysés différents des avis actuels de l'action"
+        return False, "analysed advisories differ from the current advisories of the action"
     if kind == "decision":
         if data.get("level") not in grid["levels"]:
-            return False, f"niveau invalide ({data.get('level')!r})"
+            return False, f"invalid level ({data.get('level')!r})"
         if not data.get("reasons") or not data.get("evidence"):
-            return False, "raisons ou preuves manquantes (pas de verdict sans raisons)"
+            return False, "reasons or evidence missing (no verdict without reasons)"
         ceil = (action.get("grid") or {}).get("ceiling")
         if ceil and grid["levels"].index(data["level"]) > grid["levels"].index(ceil["max_level"]):
-            return False, f"niveau « {data['level']} » au-dessus du plafond « {ceil['max_level']} » ({ceil['text']})"
+            return False, f"level \"{data['level']}\" above the ceiling \"{ceil['max_level']}\" ({ceil['text']})"
         ex, _ = exposure_ceiling(grid, action, exploration, trusted_roles or ())
         if ex and grid["levels"].index(data["level"]) > grid["levels"].index(ex["max_level"]):
-            return False, f"niveau « {data['level']} » au-dessus du plafond d'exposition « {ex['max_level']} » ({ex['text']})"
+            return False, f"level \"{data['level']}\" above the exposure ceiling \"{ex['max_level']}\" ({ex['text']})"
         if must_verify(grid, action):
             ok, why, rows = check_statuses(grid, action, exploration)
             if not ok:
-                return False, "décision impossible : " + why
-            floor = grid["llm"]["must_verify"].get("prudent_floor", "demain")
+                return False, "decision impossible: " + why
+            floor = grid["llm"]["must_verify"].get("prudent_floor", "tomorrow")
             if any(r["status"] == "unverifiable" for r in rows) and grid["levels"].index(data["level"]) < grid["levels"].index(floor):
-                return False, f"un avis critique est non vérifiable : le verdict ne peut pas être inférieur à « {floor} » (prudence)"
+                return False, f"a critical advisory is unverifiable: the verdict cannot be lower than \"{floor}\" (prudence)"
     else:
         if not data.get("summary") or not data.get("evidence"):
-            return False, "résumé ou preuves manquants"
+            return False, "summary or evidence missing"
         known = {"anonymous", "authenticated", "trusted", "admin", "none", "unknown"}
         for x in data.get("per_advisory") or []:
             if isinstance(x, dict) and x.get("reachable_by") not in known:
-                return False, f"reachable_by invalide pour {x.get('id')} ({x.get('reachable_by')!r}) : {', '.join(sorted(known))}"
+                return False, f"invalid reachable_by for {x.get('id')} ({x.get('reachable_by')!r}) : {', '.join(sorted(known))}"
             if isinstance(x, dict) and x.get("reachable_by") == "trusted" and trusted_roles is not None and not trusted_roles:
-                return False, "reachable_by « trusted » produit alors que SECURITY_TRUSTED_ROLES est vide : utiliser « authenticated »"
+                return False, "reachable_by \"trusted\" produced while SECURITY_TRUSTED_ROLES is empty: use \"authenticated\""
         if must_verify(grid, action):
             ok, why, _ = check_statuses(grid, action, data)
             if not ok:
@@ -1525,20 +1526,20 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 explore, decision = None, None
                 a["stale"] = st
         if a["ignored"]:
-            verdict = {"level": "rien-a-faire-urgent", "source": "ignoré", "grid_level": g["level"], "provisional": False, "stale": None,
-                       "reasons": [f"Paquet ignoré par le profil du projet : {a['ignored']}"] + reasons, "evidence": evidence}
+            verdict = {"level": "not-urgent", "source": "ignored", "grid_level": g["level"], "provisional": False, "stale": None,
+                       "reasons": [f"Package ignored by the project profile: {a['ignored']}"] + reasons, "evidence": evidence}
         else:
-            level, source, provisional = g["level"], "grille", False
+            level, source, provisional = g["level"], "grid", False
             if explore:
                 ok, why = validate_llm(grid, "exploration", explore, a, trusted_roles=cfg.get("trusted_roles") or [])
                 if not ok:
-                    status_note = f"analyse d'exploration ignorée : {why}"
+                    status_note = f"exploration analysis ignored: {why}"
                     refused = why
                     explore = None
             if decision:
                 ok, why = validate_llm(grid, "decision", decision, a, explore, trusted_roles=cfg.get("trusted_roles") or [])
                 if not ok:
-                    status_note = f"décision ignorée : {why}"
+                    status_note = f"decision ignored: {why}"
                     refused = why
                     decision = None
             if decision is None and cached and use_llm:
@@ -1546,18 +1547,18 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 if st == "ok" and (cached.get("verdict_core") or {}).get("llm_decision"):
                     decision = cached["verdict_core"]["llm_decision"]
                     explore = explore or (cached["verdict_core"] or {}).get("llm_exploration")
-                    status_note = f"décision de l'analyse ciblée reprise du cache ({cached['signature']['generated_at']})"
+                    status_note = f"decision of the targeted analysis taken from the cache ({cached['signature']['generated_at']})"
                 elif (cached.get("verdict_core") or {}).get("llm_decision"):
-                    status_note = f"verdict en cache périmé : {st}"
+                    status_note = f"cached verdict stale: {st}"
                     a["stale"] = st
             if decision:
-                level, source = decision["level"], "analyse ciblée"
+                level, source = decision["level"], "targeted analysis"
                 llm = {"decision": decision, "exploration": explore}
             elif explore and not a["grid"]["needs"]["decide"]:
-                reasons.append(f"[analyse ciblée] exposition : {explore['summary']}")
+                reasons.append(f"[targeted analysis] exposure: {explore['summary']}")
                 for e in explore["evidence"]:
                     evidence.append({"kind": "exploration", "detail": e if isinstance(e, str) else (e.get("detail") or json.dumps(e, ensure_ascii=False))})
-                level_note = "L'exploration confirme le niveau de la grille (aucune décision de niveau demandée pour cette action)."
+                level_note = "The exploration confirms the grid level (no level decision requested for this action)."
                 reasons.append(level_note)
                 llm = {"decision": None, "exploration": explore}
             elif a["grid"]["needs"]["decide"] or a["grid"]["needs"]["explore"]:
@@ -1570,24 +1571,24 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
             a["grid"]["exposure_ceiling"] = exp_ceil
             core = {"level": level, "source": source, "llm_decision": decision, "llm_exploration": explore}
             if decision:
-                reasons = [f"[analyse ciblée] {x}" for x in decision["reasons"]] + (
-                    [f"[analyse ciblée] exposition : {explore['summary']}"] if explore else []) + [f"[grille, niveau {grid['labels_fr'][g['level']]}] " + x for x in reasons]
+                reasons = [f"[targeted analysis] {x}" for x in decision["reasons"]] + (
+                    [f"[targeted analysis] exposure: {explore['summary']}"] if explore else []) + [f"[grid, level {grid['labels'][g['level']]}] " + x for x in reasons]
                 for e in decision["evidence"]:
-                    evidence.append({"kind": "analyse", "detail": e if isinstance(e, str) else (e.get("detail") or json.dumps(e, ensure_ascii=False))})
+                    evidence.append({"kind": "analysis", "detail": e if isinstance(e, str) else (e.get("detail") or json.dumps(e, ensure_ascii=False))})
                 if explore:
                     for e in explore["evidence"]:
                         evidence.append({"kind": "exploration", "detail": e if isinstance(e, str) else (e.get("detail") or json.dumps(e, ensure_ascii=False))})
             elif provisional:
-                reasons.append("Provisoire : l'analyse ciblée (exposition réelle) n'a pas encore tranché ; le niveau de la grille est affiché par prudence.")
+                reasons.append("Provisional: the targeted analysis (real exposure) has not decided yet; the grid level is shown out of prudence.")
             verdict = {"level": level, "source": source, "grid_level": g["level"], "provisional": provisional,
                        "stale": a.get("stale"), "reasons": reasons, "evidence": evidence}
             verdict["exposure_ceiling"] = exp_ceil
             verdict["uncapped_level"] = uncapped_level if exp_ceil and uncapped_level != level else None
             if exp_ceil:
                 verdict["reasons"].append(
-                    f"Plafond d'exposition « {grid['labels_fr'][exp_ceil['max_level']]} » (atteignable seulement par : {exp_ceil['reachable_by']}) : {exp_ceil['text']}"
-                    + (f" Niveau avant plafond : {grid['labels_fr'][uncapped_level]}, ramené à {grid['labels_fr'][level]}." if verdict["uncapped_level"]
-                       else " (le niveau est déjà sous le plafond)."))
+                    f"Exposure ceiling \"{grid['labels'][exp_ceil['max_level']]}\" (reachable only by: {exp_ceil['reachable_by']}): {exp_ceil['text']}"
+                    + (f" Level before the ceiling: {grid['labels'][uncapped_level]}, brought down to {grid['labels'][level]}." if verdict["uncapped_level"]
+                       else " (the level is already under the ceiling)."))
             if exp_note:
                 verdict["reasons"].append(exp_note)
             if status_note:
@@ -1597,8 +1598,8 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 checks = check_statuses(grid, a, explore)[2]
             verdict["critical_checks"] = checks
             if checks:
-                verdict["reasons"].append("Atteignabilité des avis critiques : " + " ; ".join(
-                    f"{c['id']} {c['status']} ({c['reachable_by']})" + (f", non vérifiable parce que : {c['why']}" if c["status"] == "unverifiable" else "")
+                verdict["reasons"].append("Reachability of the critical advisories: " + "; ".join(
+                    f"{c['id']} {c['status']} ({c['reachable_by']})" + (f", unverifiable because: {c['why']}" if c["status"] == "unverifiable" else "")
                     for c in checks) + ".")
             if (provisional or a.get("stale")) and use_llm and not a["ignored"]:
                 item = llm_queue_item(grid, a, cached, root, cfg.get("trusted_roles") or [])
@@ -1606,7 +1607,7 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 queue.append(item)
             # sign and cache
             write_json(cache_path, {"package": a["package"], "verdict_core": core, "signature": sig, "digest": sign(core, sig)})
-        verdict["label"] = grid["labels_fr"][verdict["level"]]
+        verdict["label"] = grid["labels"][verdict["level"]]
         verdict["signature"] = dict(sig, digest=sign({"level": verdict["level"], "source": verdict["source"], "llm_decision": (llm or {}).get("decision")}, sig))
         a["verdict"] = verdict
         # per-advisory cache (first seen, exploration reuse)
@@ -1647,7 +1648,7 @@ def archive_state(root, now, llm_only=False):
         if adv.exists():
             (dest / "cache").mkdir(parents=True, exist_ok=True)
             shutil.copytree(adv, dest / "cache" / "advisories")
-            moved.append("cache/advisories (copie)")
+            moved.append("cache/advisories (copy)")
             for f in adv.glob("*.json"):
                 d = read_json(f)
                 if d and d.get("exploration") is not None:
@@ -1659,7 +1660,7 @@ def archive_state(root, now, llm_only=False):
             if (root / name).exists():
                 dest.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, dest / name)
-                moved.append(name + " (copie)")
+                moved.append(name + " (copy)")
     return str(dest) if moved else None
 
 
@@ -1674,14 +1675,14 @@ def llm_queue_item(grid, a, cached, root, trusted_roles=None):
         "tier": "decide" if a["grid"]["needs"]["decide"] else "explore",
         "needs": a["grid"]["needs"],
         "grid_level": a["grid"]["level"], "severity_max": a["severity_max"],
-        "why": "critique ou ambigu : l'exposition réelle ne peut pas être tranchée par le script",
+        "why": "critical or ambiguous: the real exposure cannot be settled by the script",
         "stale": a.get("stale"),
         "advisory_ids": sorted(x["id"] for x in a["advisories"]),
         "advisories_already_explored": known,
         "must_verify_ids": sorted(x["id"] for x in must_verify(grid, a)),
         "trusted_roles": trusted_roles or [],
-        "exposure_rule": "reachable_by : anonymous | authenticated | trusted (rôle de trusted_roles) | admin | none | unknown ; lire user.settings (registration.open) si authenticated",
-        "must_verify_rule": "chaque avis de must_verify_ids : statut verified|unverifiable + reachable_by + preuve (+ why si unverifiable)",
+        "exposure_rule": "reachable_by: anonymous | authenticated | trusted (a role of trusted_roles) | admin | none | unknown; read user.settings (registration.open) if authenticated; write reasons, evidence and why in English",
+        "must_verify_rule": "every advisory of must_verify_ids: status verified|unverifiable + reachable_by + proof (+ why if unverifiable)",
         "models": grid["llm"]["models"],
         "exploration_file": f"llm/{a['slug']}.exploration.json",
         "decision_file": f"llm/{a['slug']}.decision.json",
@@ -1700,7 +1701,7 @@ def build_report(grid, branches, actions, cfg, now, warnings, notes):
     exit_code = 0
     if over:
         exit_code = 10
-    if by_level.get("maintenant"):
+    if by_level.get("now"):
         exit_code = 20
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -1740,9 +1741,9 @@ def parse_pairs(raw, what):
         pkg, _, reason = entry.partition("::")
         pkg, reason = pkg.strip(), reason.strip()
         if not re.match(r"^[\w.-]+/[\w.-]+$", pkg):
-            errors.append(f"{what}: '{entry}' n'est pas de la forme vendor/paquet::raison")
+            errors.append(f"{what}: '{entry}' is not of the form vendor/package::reason")
         elif not reason:
-            errors.append(f"{what}: {pkg} sans raison (la raison est obligatoire), entrée ignorée")
+            errors.append(f"{what}: {pkg} without a reason (the reason is mandatory), entry ignored")
         else:
             out[pkg] = reason
     return out, errors
@@ -1787,11 +1788,11 @@ def resolve_prod(repo, wanted):
         for ref in ([name] if name.startswith("origin/") else [f"origin/{name}", name]):
             rc, out = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
             if rc == 0:
-                note = "" if ref.startswith("origin/") else "branche locale (aucune branche distante origin/ trouvée)"
+                note = "" if ref.startswith("origin/") else "local branch (no remote origin/ branch found)"
                 if not wanted:
-                    note = (note + " " if note else "") + "détectée automatiquement (PROD_BRANCH non défini dans le profil)"
+                    note = (note + " " if note else "") + "detected automatically (PROD_BRANCH not set in the profile)"
                 return name, ref, out, note
-    return None, None, None, f"branche de production introuvable ({wanted or 'main/master'})"
+    return None, None, None, f"production branch not found ({wanted or 'main/master'})"
 
 
 def run_composer_audit(branch_dir_files):
@@ -1806,19 +1807,51 @@ def run_composer_audit(branch_dir_files):
         try:
             return json.loads(r.stdout), None
         except ValueError:
-            return None, ((r.stderr or r.stdout).strip()[:500] or f"composer audit exit {r.returncode} sans JSON")
+            return None, ((r.stderr or r.stdout).strip()[:500] or f"composer audit exit {r.returncode} without JSON")
     except FileNotFoundError:
-        return None, "composer introuvable dans le PATH"
+        return None, "composer not found in PATH"
     except subprocess.TimeoutExpired:
-        return None, "composer audit : délai dépassé (réseau ?)"
+        return None, "composer audit: timed out (network?)"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ensure_git_ignored(repo, state_dir):
+    """Everything the plugin writes under <project>/.drupal-factory/ (state, local, logs) must stay out of `git status`.
+    When a probe path is not ignored, the WHOLE `/.drupal-factory/` directory (or the state dir if it lives elsewhere in the repo) is added
+    to .git/info/exclude (a local file, never tracked: no tracked file is modified). Returns (note, warning), both optional."""
+    root = Path(repo).resolve()
+    try:
+        rel = Path(state_dir).resolve().relative_to(root)
+    except ValueError:
+        return None, None
+    if not rel.parts:
+        return None, None
+    whole = rel.parts[0] == ".drupal-factory"
+    probes = [(rel / "probe").as_posix()] + ([".drupal-factory/local/probe", ".drupal-factory/probe"] if whole else [])
+    if all(git(repo, "check-ignore", "-q", p)[0] == 0 for p in probes):
+        return None, None
+    pattern = "/.drupal-factory/" if whole else "/" + rel.as_posix() + "/"
+    rc, path = git(repo, "rev-parse", "--git-path", "info/exclude")
+    if rc != 0 or not path:
+        return None, f"{pattern} is not ignored by git and .git/info/exclude could not be located: add it to .gitignore."
+    exclude = Path(path) if Path(path).is_absolute() else root / path
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        if pattern not in existing.splitlines():
+            exclude.write_text(existing + ("" if not existing or existing.endswith("\n") else "\n") + pattern + "\n", encoding="utf-8")
+    except OSError as err:
+        return None, f"{pattern} is not ignored by git and .git/info/exclude is not writable ({err}): add it to .gitignore."
+    if any(git(repo, "check-ignore", "-q", p)[0] != 0 for p in probes):
+        return None, f"{pattern} is still not ignored by git after writing {exclude}: check the ignore rules."
+    return f"{pattern} added to {exclude} (local, untracked): the plugin files under it never show in git status.", None
 
 
 def cmd_run(args):
     cfg = load_cfg()
     grid = load_grid(cfg["grid_file"] or None)
-    cfg["fail_on"] = cfg["fail_on"] or grid.get("exit_code", {}).get("fail_on_level", "demain")
+    cfg["fail_on"] = cfg["fail_on"] or grid.get("exit_code", {}).get("fail_on_level", "tomorrow")
     if cfg["cache_ttl_days"] is None:  # unset: default of the grid (7); an explicit 0 means "no cache"
         cfg["cache_ttl_days"] = grid.get("cache", {}).get("ttl_days", 7)
     cfg["unblock_depth"] = cfg["unblock_depth"] or grid.get("unblock", {}).get("max_depth", 3)
@@ -1841,38 +1874,36 @@ def cmd_run(args):
         print(f"ERROR: {prod_note}. Set PROD_BRANCH in .drupal-factory/profile.env.", file=sys.stderr)
         return 2
     if prod_note:
-        notes.append(f"Branche de production : {prod_note}.")
+        notes.append(f"Production branch: {prod_note}.")
     _, cur_name = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     _, cur_rev = git(repo, "rev-parse", "HEAD")
     dirty = git(repo, "status", "--porcelain", "--", "composer.json", "composer.lock")[1]
     if dirty:
-        warnings.append("composer.json ou composer.lock a des modifications non commitées sur la branche courante : l'audit lit le dernier commit (HEAD), pas l'arbre de travail.")
+        warnings.append("composer.json or composer.lock has uncommitted changes on the current branch: the audit reads the last commit (HEAD), not the working tree.")
 
-    if git(repo, "check-ignore", "-q", str(out_dir))[0] != 0:
-        try:
-            rel = out_dir.relative_to(Path(repo).resolve())
-        except ValueError:
-            rel = None
-        if rel is not None:
-            warnings.append(f"Le dossier d'état {rel}/ n'est pas ignoré par git : ajoutez-le à .gitignore ou à .git/info/exclude (état local, ne se commite jamais).")
+    ignored_note, ignored_warning = ensure_git_ignored(repo, out_dir)
+    if ignored_note:
+        notes.append(ignored_note)
+    if ignored_warning:
+        warnings.append(ignored_warning)
 
     if args.refresh or args.refresh_llm:
         arch = archive_state(out_dir, now, llm_only=not args.refresh)
-        notes.append(("--refresh" if args.refresh else "--refresh-llm") + " : "
-                     + (f"ancien état archivé dans {arch}" if arch else "rien à archiver (aucun état antérieur)")
-                     + (" ; cache et analyses ignorés, tout est recalculé et remis en file." if args.refresh else " ; analyses ciblées invalidées, le reste est gardé."))
+        notes.append(("--refresh" if args.refresh else "--refresh-llm") + ": "
+                     + (f"previous state archived in {arch}" if arch else "nothing to archive (no previous state)")
+                     + ("; cache and analyses ignored, everything recomputed and requeued." if args.refresh else "; targeted analyses invalidated, the rest is kept."))
 
     snap_path = out_dir / "snapshot.json"
     audits = {}
     if args.reuse_snapshot and snap_path.exists():
         snap = read_json(snap_path)
         audits = snap["audits"]
-        notes.append(f"Instantané réutilisé (collecte du {snap['collected_at']}) : composer audit n'a pas été relancé.")
+        notes.append(f"Snapshot reused (collected {snap['collected_at']}): composer audit was not run again.")
     refs = {"prod": (prod_name, prod_rev, prod_ref)}
     if cur_rev != prod_rev:
         refs["current"] = (cur_name, cur_rev, cur_rev)
     else:
-        notes.append(f"La branche courante ({cur_name}) est au même commit que la production ({prod_name}) : une seule branche analysée.")
+        notes.append(f"The current branch ({cur_name}) is at the same commit as production ({prod_name}): a single branch analysed.")
     branches = {}
     for role, (name, rev, ref) in refs.items():
         src = GitSource(repo, rev)
@@ -1898,9 +1929,9 @@ def cmd_run(args):
                 dry_runs[(role, pkg)] = simulate(b, pkg, {pkg: pin_of(tgt)} if tgt else None)
         failed = [f"{r}/{p}" for (r, p), d in dry_runs.items() if not d["ok"] and not d["nothing_to_modify"]]
         if failed:
-            warnings.append("composer update --dry-run a échoué (réseau, contraintes ?) pour : " + ", ".join(failed) + ". Les conclusions sur le correctif atteignable viennent alors des contraintes du lock uniquement.")
+            warnings.append("composer update --dry-run failed (network, constraints?) for: " + ", ".join(failed) + ". Conclusions about the reachable fix then come from the lock constraints only.")
     else:
-        notes.append("Simulation composer update --dry-run désactivée (--no-dry-run) : le correctif atteignable est déduit des contraintes du lock.")
+        notes.append("composer update --dry-run simulation disabled (--no-dry-run): the reachable fix is deduced from the lock constraints.")
 
     actions = build_actions(grid, branches, cfg, dry_runs, lookup=not args.no_dry_run)
     queue = assemble_verdicts(grid, actions, branches, cfg, state, now, use_llm=not args.no_llm, merge=args.reuse_snapshot)
@@ -1914,15 +1945,15 @@ def cmd_run(args):
     import security_audit_report
     (out_dir / "report.html").write_text(security_audit_report.render(report, grid), encoding="utf-8")
     s = report["summary"]
-    print(f"security-audit: {s['actions']} action(s) pour {s['advisories']} avis, "
-          + ", ".join(f"{grid['labels_fr'][lv]}: {n}" for lv, n in s["by_level"].items()))
+    print(f"security-audit: {s['actions']} action(s) for {s['advisories']} advisories, "
+          + ", ".join(f"{grid['labels'][lv]}: {n}" for lv, n in s["by_level"].items()))
     for a in report["actions"]:
-        flag = " [provisoire]" if a["verdict"]["provisional"] else ""
-        print(f"  {a['verdict']['label']:<18} {a['package']:<28} {a['advisory_count']:>2} avis  {'/'.join(sorted(set(str(v) for v in a['installed'].values())))} -> {a['target']}"
-              f"  [{ 'dev' if a['dev'] else 'prod'}; {a['scope']}{'; avant merge' if a['before_merge'] else ''}]{flag}"
+        flag = " [provisional]" if a["verdict"]["provisional"] else ""
+        print(f"  {a['verdict']['label']:<18} {a['package']:<28} {a['advisory_count']:>2} adv.  {'/'.join(sorted(set(str(v) for v in a['installed'].values())))} -> {a['target']}"
+              f"  [{ 'dev' if a['dev'] else 'prod'}; {a['scope']}{'; before merge' if a['before_merge'] else ''}]{flag}"
               + (f"  composite: {' + '.join(a['packages'])}" if a["composite"] else ""))
     print(f"report: {out_dir / 'report.html'}")
-    print(f"queue: {len(queue)} analyse(s) ciblée(s) : {out_dir / 'llm-queue.json'}")
+    print(f"queue: {len(queue)} targeted analysis(es): {out_dir / 'llm-queue.json'}")
     print(f"exit: {s['exit_code']}")
     return s["exit_code"]
 

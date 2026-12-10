@@ -3,6 +3,8 @@
 Run: bash tests/security-audit.test.sh    or    python3 -m unittest discover -s tests -v
 """
 import json
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import security_audit as sa  # noqa: E402
 import security_audit_report as rep  # noqa: E402
+from english_guard import french_hits  # noqa: E402
 
 FIX = HERE / "fixtures" / "security-audit"
 GRID = sa.load_grid()
@@ -149,7 +152,7 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(a["target"], "6.3.2")
         self.assertEqual(a["fix_bounds"], ["6.2.13", "6.3.2"])
         self.assertEqual(a["command"], "composer update drupal/webform")
-        self.assertEqual(a["jump"], "correctif")
+        self.assertEqual(a["jump"], "patch")
 
     def test_advisory_branches(self):
         a = action_of(self.actions, "drupal/webform")
@@ -163,12 +166,12 @@ class TriageTests(unittest.TestCase):
         a = action_of(self.actions, "phpmailer/phpmailer")
         self.assertEqual(a["branches"], ["current"])
         self.assertTrue(a["before_merge"])
-        self.assertTrue(any("avant le merge" in r for r in a["verdict"]["reasons"]) if "verdict" in a else True)
+        self.assertTrue(any("before the merge" in r for r in a["verdict"]["reasons"]) if "verdict" in a else True)
 
     def test_major_jump_and_blocked_fix(self):
         a = action_of(self.actions, "phpmailer/phpmailer")
         self.assertEqual(a["target"], "7.4.0")
-        self.assertEqual(a["jump"], "majeur")
+        self.assertEqual(a["jump"], "major")
         blocked = a["per_branch"]["current"]["blocked_by"]
         self.assertEqual(blocked[0]["by"], "drupal/smtp")
         self.assertEqual(blocked[0]["constraint"], "^6.1.7")
@@ -180,14 +183,14 @@ class TriageTests(unittest.TestCase):
         self.assertTrue(a["dev"])
         self.assertEqual(a["dev_installed"], "no")  # iac/Makefile installs with --no-dev
         self.assertEqual(a["severity_max"], "high")
-        self.assertEqual(a["grid"]["level"], "rien-a-faire-urgent")
+        self.assertEqual(a["grid"]["level"], "not-urgent")
         self.assertIn("dev-not-deployed", [x["id"] for x in a["grid"]["adjustments"]])
 
     def test_dev_package_with_unknown_deployment_is_still_listed_one_step_lower(self):
         cur = make_branch("current", fixture("audit-current.json"), files(deploy=None), self.cfg)
         a = action_of(sa.build_actions(GRID, {"current": cur}, self.cfg), "composer/composer")
         self.assertEqual(a["dev_installed"], "unknown")
-        self.assertEqual(a["grid"]["level"], "semaine-prochaine")  # high -> demain, -1
+        self.assertEqual(a["grid"]["level"], "next-week")  # high -> tomorrow, -1
 
     def test_dev_package_installed_with_dev_in_the_deployment_files(self):
         cur = make_branch("current", fixture("audit-current.json"), files(extra={"iac/Makefile": "x:\n\tcomposer install --no-interaction\n"}), self.cfg)
@@ -210,38 +213,38 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(t["patches"]["current"][0]["path"], "patches/webform/fix.patch")
         self.assertEqual(t["fix_risk"], "high")  # local patch
         self.assertIn("critical-code-exec-enabled", [x["id"] for x in a["grid"]["adjustments"]])
-        self.assertEqual(a["grid"]["level"], "maintenant")
+        self.assertEqual(a["grid"]["level"], "now")
         self.assertTrue(a["grid"]["needs"]["decide"])
 
     def test_module_not_enabled_lowers_the_verdict(self):
         cur = make_branch("current", fixture("audit-current.json"), files(extension="module:\n  system: 0\n"), self.cfg)
         a = action_of(sa.build_actions(GRID, {"current": cur}, self.cfg), "drupal/webform")
         self.assertIs(a["triage"]["drupal_enabled"], False)
-        self.assertEqual(a["grid"]["level"], "rien-a-faire-urgent")
+        self.assertEqual(a["grid"]["level"], "not-urgent")
         self.assertFalse(a["grid"]["needs"]["decide"])  # nothing to analyse for a module that is off
 
     def test_dos_only_library_is_not_urgent_but_floored(self):
         a = action_of(self.actions, "spomky-labs/pki-framework")
         self.assertEqual(a["severity_max"], "unknown")
         self.assertEqual(a["target"], "1.6.4")
-        self.assertEqual(a["grid"]["level"], "semaine-prochaine")  # floor of the availability-only rule
+        self.assertEqual(a["grid"]["level"], "next-week")  # floor of the availability-only rule
 
     def test_ignored_package_needs_a_reason(self):
-        c = cfg(SECURITY_IGNORE_PACKAGES="composer/composer::outil de dev, jamais déployé;; drupal/webform::")
+        c = cfg(SECURITY_IGNORE_PACKAGES="composer/composer::dev tool, never deployed;; drupal/webform::")
         self.assertEqual(list(c["ignore"]), ["composer/composer"])
-        self.assertTrue(any("sans raison" in e for e in c["config_errors"]))
+        self.assertTrue(any("without a reason" in e for e in c["config_errors"]))
         cur = make_branch("current", fixture("audit-current.json"), files(), c)
         acts = sa.build_actions(GRID, {"current": cur}, c)
-        self.assertEqual(action_of(acts, "composer/composer")["ignored"], "outil de dev, jamais déployé")
+        self.assertEqual(action_of(acts, "composer/composer")["ignored"], "dev tool, never deployed")
         self.assertIsNone(action_of(acts, "drupal/webform")["ignored"])
 
     def test_known_exploit_raises_the_level(self):
         c = cfg(SECURITY_KNOWN_EXPLOITED="SA-CONTRIB-2026-0396")
         prod = make_branch("prod", fixture("audit-prod-subset.json"), files(extension="module:\n  system: 0\n"), c)
         a = action_of(sa.build_actions(GRID, {"prod": prod}, c), "drupal/webform")
-        # moderate -> semaine-prochaine, not enabled -2 (floor at rien), exploit +2
+        # moderate -> next-week, not enabled -2 (floor at rien), exploit +2
         self.assertEqual(a["triage"]["known_exploited"], ["SA-CONTRIB-2026-0396"])
-        self.assertEqual(a["grid"]["level"], "semaine-prochaine")
+        self.assertEqual(a["grid"]["level"], "next-week")
 
     def test_identical_prod_and_current_branch_is_a_single_role(self):
         cur = make_branch("prod", fixture("audit-current.json"), files(), self.cfg)
@@ -261,7 +264,7 @@ def exploration_for(acts, status="verified", only=None, why=None):
         if why:
             row["why"] = why
         rows.append(row)
-    return {"advisory_ids": sorted(x["id"] for x in a["advisories"]), "summary": "résumé", "evidence": ["x"], "per_advisory": rows}
+    return {"advisory_ids": sorted(x["id"] for x in a["advisories"]), "summary": "summary", "evidence": ["x"], "per_advisory": rows}
 
 
 class VerdictAndCacheTests(unittest.TestCase):
@@ -271,7 +274,7 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.prod = make_branch("prod", fixture("audit-prod-subset.json"), files(), self.cfg)
         self.cur = make_branch("current", fixture("audit-current.json"), files(), self.cfg)
         self.branches = {"prod": self.prod, "current": self.cur}
-        self.cfg["fail_on"] = "demain"
+        self.cfg["fail_on"] = "tomorrow"
         self.cfg["cache_ttl_days"] = 7
 
     def tearDown(self):
@@ -299,23 +302,23 @@ class VerdictAndCacheTests(unittest.TestCase):
         llm = Path(self.tmp.name, "security-audit", "llm")
         llm.mkdir(parents=True)
         # refused: no reasons
-        (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ids, "level": "demain", "reasons": [], "evidence": []}))
+        (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ids, "level": "tomorrow", "reasons": [], "evidence": []}))
         acts, _ = self.verdicts()
         v = action_of(acts, "drupal/webform")["verdict"]
-        self.assertEqual(v["source"], "grille")
-        self.assertTrue(any("ignorée" in r for r in v["reasons"]))
+        self.assertEqual(v["source"], "grid")
+        self.assertTrue(any("ignored" in r for r in v["reasons"]))
         # refused: other advisories
-        (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ["x"], "level": "demain", "reasons": ["a"], "evidence": ["b"]}))
-        self.assertEqual(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["source"], "grille")
+        (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ["x"], "level": "tomorrow", "reasons": ["a"], "evidence": ["b"]}))
+        self.assertEqual(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["source"], "grid")
         # accepted
         (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
         (llm / "drupal__webform.decision.json").write_text(json.dumps(
-            {"advisory_ids": ids, "level": "demain", "reasons": ["formulaire non exposé aux anonymes"], "evidence": ["config/sync/user.role.anonymous.yml"]}))
+            {"advisory_ids": ids, "level": "tomorrow", "reasons": ["form not exposed to anonymous visitors"], "evidence": ["config/sync/user.role.anonymous.yml"]}))
         acts, queue = self.verdicts()
         v = action_of(acts, "drupal/webform")["verdict"]
-        self.assertEqual((v["level"], v["source"], v["provisional"]), ("demain", "analyse ciblée", False))
+        self.assertEqual((v["level"], v["source"], v["provisional"]), ("tomorrow", "targeted analysis", False))
         self.assertEqual(queue, [])
-        self.assertEqual(v["grid_level"], "maintenant")
+        self.assertEqual(v["grid_level"], "now")
 
     def write_llm(self, acts, exploration, level, reasons=("r",)):
         a = action_of(acts, "drupal/webform")
@@ -331,44 +334,44 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertEqual(sorted(x["id"] for x in sa.must_verify(GRID, action_of(acts, "drupal/webform"))),
                          ["SA-CONTRIB-2026-0393", "SA-CONTRIB-2026-0414"])  # critical RCE + access bypass (low severity but exploitable class)
         # no exploration at all
-        self.write_llm(acts, None, "rien-a-faire-urgent")
+        self.write_llm(acts, None, "not-urgent")
         acts, queue = self.verdicts()
         v = action_of(acts, "drupal/webform")["verdict"]
-        self.assertEqual((v["source"], v["provisional"]), ("grille", True))
-        self.assertIn("décision impossible", queue[0]["refused"])
+        self.assertEqual((v["source"], v["provisional"]), ("grid", True))
+        self.assertIn("decision impossible", queue[0]["refused"])
         self.assertEqual(queue[0]["must_verify_ids"], ["SA-CONTRIB-2026-0393", "SA-CONTRIB-2026-0414"])
         # one of the two advisories has no status
-        self.write_llm(acts, exploration_for(acts, only=["SA-CONTRIB-2026-0393"]), "demain")
+        self.write_llm(acts, exploration_for(acts, only=["SA-CONTRIB-2026-0393"]), "tomorrow")
         acts, queue = self.verdicts()
         self.assertTrue(action_of(acts, "drupal/webform")["verdict"]["provisional"])
         self.assertTrue(queue and queue[0]["refused"])
         # a status without proof, or an unverifiable one without reason, is no status
         bad = exploration_for(acts)
         bad["per_advisory"][0]["evidence"] = []
-        self.write_llm(acts, bad, "demain")
+        self.write_llm(acts, bad, "tomorrow")
         self.assertTrue(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["provisional"])
         bad = exploration_for(acts, status="unverifiable")
-        self.write_llm(acts, bad, "demain")
+        self.write_llm(acts, bad, "tomorrow")
         self.assertTrue(action_of(self.verdicts()[0], "drupal/webform")["verdict"]["provisional"])
 
     def test_unverifiable_critical_advisory_needs_a_reason_and_keeps_the_verdict_prudent(self):
         acts, _ = self.verdicts()
-        exp = exploration_for(acts, status="unverifiable", why="webforms créés à la main en production, absents de config/sync")
-        self.write_llm(acts, exp, "semaine-prochaine")  # too low
+        exp = exploration_for(acts, status="unverifiable", why="webforms created by hand in production, absent from config/sync")
+        self.write_llm(acts, exp, "next-week")  # too low
         acts, queue = self.verdicts()
         self.assertIn("prudence", queue[0]["refused"])
-        self.write_llm(acts, exp, "demain")
+        self.write_llm(acts, exp, "tomorrow")
         acts, queue = self.verdicts()
         v = action_of(acts, "drupal/webform")["verdict"]
-        self.assertEqual((v["level"], v["provisional"], queue), ("demain", False, []))
+        self.assertEqual((v["level"], v["provisional"], queue), ("tomorrow", False, []))
         self.assertTrue(all(c["status"] == "unverifiable" and c["why"] for c in v["critical_checks"]))
-        self.assertTrue(any("non vérifiable parce que" in r for r in v["reasons"]))
+        self.assertTrue(any("unverifiable because" in r for r in v["reasons"]))
         page = rep.render(sa.build_report(GRID, self.branches, acts, self.cfg, NOW, [], []), GRID)
-        self.assertIn("Atteignabilité des avis critiques", page)
+        self.assertIn("Reachability of the critical advisories", page)
 
     def test_verified_statuses_are_reported_with_their_proofs(self):
         acts, _ = self.verdicts()
-        self.write_llm(acts, exploration_for(acts), "demain")
+        self.write_llm(acts, exploration_for(acts), "tomorrow")
         v = action_of(self.verdicts()[0], "drupal/webform")["verdict"]
         self.assertEqual([c["status"] for c in v["critical_checks"]], ["verified", "verified"])
         self.assertTrue(all(c["evidence"] for c in v["critical_checks"]))
@@ -380,31 +383,31 @@ class VerdictAndCacheTests(unittest.TestCase):
         llm.mkdir(parents=True)
         (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
         f = llm / "drupal__webform.decision.json"
-        f.write_text(json.dumps({"advisory_ids": ids, "level": "demain", "reasons": ["r"], "evidence": ["e"]}))
+        f.write_text(json.dumps({"advisory_ids": ids, "level": "tomorrow", "reasons": ["r"], "evidence": ["e"]}))
         self.verdicts()
         f.unlink()  # only the cache remains
         acts, queue = self.verdicts()
-        self.assertEqual(action_of(acts, "drupal/webform")["verdict"]["level"], "demain")
+        self.assertEqual(action_of(acts, "drupal/webform")["verdict"]["level"], "tomorrow")
         self.assertEqual(queue, [])
         # composer.lock of the current branch changes: the verdict is stale and goes back to the queue
         changed = [dict(p, version="6.3.0") if p["name"] == "drupal/webform" else p for p in BASE_PKGS]
         self.branches["current"] = make_branch("current", fixture("audit-current.json"), files(lock_pkgs=changed), self.cfg)
         acts, queue = self.verdicts()
         v = action_of(acts, "drupal/webform")["verdict"]
-        self.assertEqual(v["source"], "grille")
-        self.assertIn("composer.lock a changé", v["stale"])
+        self.assertEqual(v["source"], "grid")
+        self.assertIn("composer.lock changed", v["stale"])
         self.assertEqual([q["package"] for q in queue], ["drupal/webform"])
 
     def test_signature_state(self):
         a = sa.build_actions(GRID, self.branches, self.cfg)[0]
         sig = sa.action_signature(GRID, a, self.branches, NOW)
-        core = {"level": "demain"}
+        core = {"level": "tomorrow"}
         cached = {"verdict_core": core, "signature": sig, "digest": sa.sign(core, sig)}
         self.assertEqual(sa.signature_state(cached, sig, 7, NOW, GRID["_sha"]), "ok")
-        self.assertIn("vieux", sa.signature_state(cached, sig, 7, NOW + timedelta(days=8), GRID["_sha"]))
-        self.assertIn("grille", sa.signature_state(cached, sig, 7, NOW, "other"))
-        tampered = dict(cached, verdict_core={"level": "maintenant"})
-        self.assertIn("invalide", sa.signature_state(tampered, sig, 7, NOW, GRID["_sha"]))
+        self.assertIn("older than", sa.signature_state(cached, sig, 7, NOW + timedelta(days=8), GRID["_sha"]))
+        self.assertIn("grid", sa.signature_state(cached, sig, 7, NOW, "other"))
+        tampered = dict(cached, verdict_core={"level": "now"})
+        self.assertIn("invalid", sa.signature_state(tampered, sig, 7, NOW, GRID["_sha"]))
         moved = dict(sig, lock_sha={"prod": "0" * 64, "current": "1" * 64})
         self.assertIn("composer.lock", sa.signature_state(cached, moved, 7, NOW, GRID["_sha"]))
 
@@ -416,7 +419,7 @@ class VerdictAndCacheTests(unittest.TestCase):
         llm.mkdir(parents=True, exist_ok=True)
         (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
         f = llm / "drupal__webform.decision.json"
-        f.write_text(json.dumps({"advisory_ids": ids, "level": "demain", "reasons": ["r"], "evidence": ["e"]}))
+        f.write_text(json.dumps({"advisory_ids": ids, "level": "tomorrow", "reasons": ["r"], "evidence": ["e"]}))
         self.verdicts()
         if not keep_file:
             f.unlink()
@@ -429,7 +432,7 @@ class VerdictAndCacheTests(unittest.TestCase):
     def test_cache_is_reused_without_any_change(self):
         self.consume_decision()
         v, queue = self.webform()
-        self.assertEqual((v["level"], v["source"], v["stale"]), ("demain", "analyse ciblée", None))
+        self.assertEqual((v["level"], v["source"], v["stale"]), ("tomorrow", "targeted analysis", None))
         self.assertEqual(queue, [])
 
     def test_cache_goes_stale_when_RULES_VERSION_changes(self):
@@ -440,8 +443,8 @@ class VerdictAndCacheTests(unittest.TestCase):
             v, queue = self.webform()
         finally:
             sa.RULES_VERSION = old
-        self.assertEqual(v["source"], "grille")
-        self.assertIn("règles du plugin changées", v["stale"])
+        self.assertEqual(v["source"], "grid")
+        self.assertIn("plugin rules changed", v["stale"])
         self.assertEqual([q["package"] for q in queue], ["drupal/webform"])
 
     def test_cache_goes_stale_when_an_agent_prompt_changes(self):
@@ -453,13 +456,13 @@ class VerdictAndCacheTests(unittest.TestCase):
         sa.AGENTS_DIR = agents
         try:
             self.consume_decision()
-            self.assertEqual(self.webform()[0]["source"], "analyse ciblée")  # unchanged prompts: reused
+            self.assertEqual(self.webform()[0]["source"], "targeted analysis")  # unchanged prompts: reused
             (agents / sa.RULES_AGENT_FILES[1]).write_text((agents / sa.RULES_AGENT_FILES[1]).read_text() + "\nnew rule\n")
             v, queue = self.webform()
         finally:
             sa.AGENTS_DIR = old
-        self.assertEqual(v["source"], "grille")
-        self.assertIn("règles du plugin changées", v["stale"])
+        self.assertEqual(v["source"], "grid")
+        self.assertIn("plugin rules changed", v["stale"])
         self.assertEqual(len(queue), 1)
 
     def test_consumed_llm_file_is_archived_not_reused_when_the_rules_change(self):
@@ -470,7 +473,7 @@ class VerdictAndCacheTests(unittest.TestCase):
             v, queue = self.webform()
         finally:
             sa.RULES_VERSION = old
-        self.assertEqual(v["source"], "grille")
+        self.assertEqual(v["source"], "grid")
         self.assertFalse(f.exists())
         archived = list(Path(self.tmp.name, "security-audit", "history").glob("stale-*/llm/drupal__webform.decision.json"))
         self.assertEqual(len(archived), 1)
@@ -480,8 +483,8 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.consume_decision()
         self.cfg["cache_ttl_days"] = 0
         v, queue = self.webform()
-        self.assertEqual(v["source"], "grille")
-        self.assertIn("TTL à 0", v["stale"])
+        self.assertEqual(v["source"], "grid")
+        self.assertIn("TTL is 0", v["stale"])
         self.assertEqual(len(queue), 1)
 
     def test_ttl_config_zero_is_kept_and_unset_means_default(self):
@@ -501,7 +504,7 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertFalse((root / "llm").exists())
         self.assertFalse((root / "cache" / "actions").exists())
         v, queue = self.webform()  # recomputed and requeued
-        self.assertEqual(v["source"], "grille")
+        self.assertEqual(v["source"], "grid")
         self.assertTrue(v["provisional"])
         self.assertEqual([q["package"] for q in queue], ["drupal/webform"])
 
@@ -516,15 +519,15 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertEqual(after["first_seen"], before["first_seen"])
         self.assertIsNone(after["exploration"])
         self.assertFalse((root / "llm").exists())
-        self.assertEqual(self.webform()[0]["source"], "grille")
+        self.assertEqual(self.webform()[0]["source"], "grid")
 
     def test_report_exit_code_and_summary(self):
         acts, _ = self.verdicts()
         r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, [], [])
-        self.assertEqual(r["summary"]["exit_code"], 20)  # webform is provisionally "maintenant"
+        self.assertEqual(r["summary"]["exit_code"], 20)  # webform is provisionally "now"
         self.assertEqual(r["summary"]["actions"], 4)
         self.assertEqual(r["summary"]["before_merge"], ["update:phpmailer/phpmailer", "update:composer/composer", "update:spomky-labs/pki-framework"] if False else r["summary"]["before_merge"])
-        self.assertEqual(r["schema_version"], 1)
+        self.assertEqual(r["schema_version"], 2)
         self.assertIn("drupal/webform", [a["package"] for a in r["actions"]])
         calm = sa.build_report(GRID, self.branches, [a for a in acts if a["package"] == "composer/composer"], self.cfg, NOW, [], [])
         self.assertEqual(calm["summary"]["exit_code"], 0)
@@ -535,7 +538,7 @@ class VerdictAndCacheTests(unittest.TestCase):
             "link": "https://www.drupal.org/sa-x-1", "severity": None}]}}, files(), self.cfg)
         self.branches = {"current": cur}
         acts, _ = self.verdicts()
-        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["avertissement <b>"], [])
+        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["warning <b>"], [])
         page = rep.render(r, GRID)
         self.assertNotIn("<script", page.lower())
         self.assertIn("&lt;script&gt;", page)
@@ -548,29 +551,51 @@ class VerdictAndCacheTests(unittest.TestCase):
 
     def test_report_page_is_readable_at_a_glance(self):
         acts, _ = self.verdicts()
-        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["avertissement <b>"], [])
+        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["warning <b>"], [])
         page = rep.render(r, GRID)
         # summary banner, overview table BEFORE the per-action detail, one row per action
-        self.assertIn("À faire en priorité", page)
+        self.assertIn("To do first", page)
         self.assertIn('<table class="ov">', page)
         self.assertLess(page.index('<table class="ov">'), page.index('<article class="action'))
         self.assertEqual(page.count('<article class="action'), len(r["actions"]))
-        self.assertEqual(page.count('<tr><td data-l="Niveau">'), len(r["actions"]))
+        self.assertEqual(page.count('<tr><td data-l="Level">'), len(r["actions"]))
         # severity and level carry a symbol and a word, not colour alone
-        self.assertRegex(page, r'<span class="mk now"><i aria-hidden="true">■</i>Maintenant</span>')
-        self.assertIn("indications de priorité, pas des échéances", page)
+        self.assertRegex(page, r'<span class="mk now"><i aria-hidden="true">■</i>Now</span>')
+        self.assertIn("priority hints, not deadlines", page)
         # no script, no external resource, escaped values, mobile-safe tables
         self.assertNotRegex(page, r"<(script|link|img|iframe|object|embed)\b")
         self.assertNotIn("<b>avertissement", page)
-        self.assertIn("avertissement &lt;b&gt;", page)
+        self.assertIn("warning &lt;b&gt;", page)
         self.assertIn('class="tw"', page)
         self.assertIn("Content-Security-Policy", page)
+
+    def test_generated_page_reasons_and_evidence_are_english(self):
+        acts, _ = self.verdicts()
+        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["warning"], ["note"])
+        page = rep.render(r, GRID)
+        self.assertIn('<html lang="en">', page)
+        text = re.sub(r"<style>.*?</style>", "", page, flags=re.S)
+        self.assertEqual(french_hits(text), [])
+        for a in acts:
+            joined = " ".join(a["verdict"]["reasons"]) + " " + " ".join(e["detail"] for e in a["verdict"]["evidence"]) + " " + a["verdict"]["label"]
+            self.assertEqual(french_hits(joined), [], a["package"])
+        self.assertEqual({a["verdict"]["label"] for a in acts} - {"Now", "Tomorrow", "Next week", "Not urgent"}, set())
+        self.assertEqual(r["schema_version"], 2)
+
+    def test_page_is_static_with_csp_and_escaping_after_the_translation(self):
+        acts, _ = self.verdicts()
+        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["<script>alert(1)</script>"], [])
+        page = rep.render(r, GRID)
+        self.assertNotIn("<script", page.replace("&lt;script&gt;", ""))
+        self.assertIn("Content-Security-Policy", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotRegex(page, r"(src|href)=\"https?://(?!example)[^\"]*\.(js|css)")
 
     def test_report_page_without_urgent_action_says_so(self):
         acts, _ = self.verdicts()
         calm = [a for a in acts if a["package"] == "composer/composer"]
         page = rep.render(sa.build_report(GRID, self.branches, calm, self.cfg, NOW, [], []), GRID)
-        self.assertIn("Rien à faire en priorité", page)
+        self.assertIn("Nothing to do first", page)
 
 
 class FakeRegistry:
@@ -689,7 +714,7 @@ class UnblockTests(unittest.TestCase):
         a, _ = self.run_case(reg, lock_pkgs, {"vendor/grand": "^1.0"}, depth=1)
         self.assertEqual(a["unblock_with"], [])
         self.assertTrue(a["triage"]["fix_flags"]["fix_blocked"])
-        self.assertTrue(any("profondeur maximale (1)" in str(x) for x in json.dumps(a["unresolved_blockers"], ensure_ascii=False).split("\n")) or "profondeur maximale (1)" in json.dumps(a["unresolved_blockers"], ensure_ascii=False))
+        self.assertTrue(any("maximum depth (1)" in str(x) for x in json.dumps(a["unresolved_blockers"], ensure_ascii=False).split("\n")) or "maximum depth (1)" in json.dumps(a["unresolved_blockers"], ensure_ascii=False))
 
     def test_cycle_is_detected_and_does_not_loop(self):
         lock_pkgs = [pkg("vendor/lib", "1.5.0", require={"vendor/parent": "~1.0.0"}), pkg("vendor/parent", "1.0.0", require={"vendor/lib": "^1.4"})]
@@ -699,11 +724,11 @@ class UnblockTests(unittest.TestCase):
         self.assertIn("cycle", json.dumps(a["unresolved_blockers"], ensure_ascii=False))
 
     def test_lookup_failure_is_reported_not_invented(self):
-        sa.composer_show = lambda *a, **k: {"error": "réseau indisponible"}
+        sa.composer_show = lambda *a, **k: {"error": "network unavailable"}
         b = lib_branch(self.BASE, {"vendor/parent": "^1.0"})
         a = sa.build_actions(GRID, {"current": b}, b.cfg, lookup=True)[0]
         self.assertEqual(a["unblock_with"], [])
-        self.assertIn("réseau indisponible", a["unresolved_blockers"][0]["reason"])
+        self.assertIn("network unavailable", a["unresolved_blockers"][0]["reason"])
 
     def test_root_constraint_to_widen_changes_the_command(self):
         reg = {"vendor/parent": {"1.1.0": {"vendor/lib": "^2.0"}, "2.0.0": {"vendor/lib": "^2.0"}}}
@@ -719,22 +744,22 @@ class UnblockTests(unittest.TestCase):
         self.assertTrue(a["triage"]["fix_flags"]["parents_local_patches"])
         self.assertEqual(a["triage"]["fix_risk"], "high")
         self.assertEqual(a["severity_max"], "high")  # severity of the vulnerable package's advisories only
-        self.assertEqual(a["grid"]["base_level"], "demain")  # not raised by the parents' risk
+        self.assertEqual(a["grid"]["base_level"], "tomorrow")  # not raised by the parents' risk
         with tempfile.TemporaryDirectory() as tmp:
             c = cfg()
-            c["fail_on"], c["cache_ttl_days"] = "demain", 7
+            c["fail_on"], c["cache_ttl_days"] = "tomorrow", 7
             b = lib_branch(self.BASE, {"vendor/parent": "^1.0"}, extra_json={"extra": files_extra})
             sa.assemble_verdicts(GRID, [a], {"current": b}, c, tmp, NOW)
         text = " ".join(a["verdict"]["reasons"])
-        self.assertIn("Action composite (un seul ticket)", text)
-        self.assertIn("Patch(s) local(aux) sur le parent vendor/parent", text)
+        self.assertIn("Composite action (a single ticket)", text)
+        self.assertIn("Local patch(es) on the parent vendor/parent", text)
         page = rep.render(sa.build_report(GRID, {"current": b}, [a], c, NOW, [], []), GRID)
-        self.assertIn("Mis à jour avec", page)
+        self.assertIn("Updated with", page)
         self.assertIn("composer update vendor/parent vendor/lib --with-dependencies", page)
 
 
 class CeilingTests(unittest.TestCase):
-    """Cap rule: a flaw only on the current branch is not in production, so never "maintenant"."""
+    """Cap rule: a flaw only on the current branch is not in production, so never "now"."""
 
     def acts(self, prod_audit, cur_audit, single=None):
         c = cfg()
@@ -743,46 +768,46 @@ class CeilingTests(unittest.TestCase):
         branches = {single: {"prod": prod, "current": cur}[single]} if single else {"prod": prod, "current": cur}
         return action_of(sa.build_actions(GRID, branches, c), "drupal/webform"), branches, c
 
-    def test_critical_rce_only_on_current_branch_is_capped_at_demain(self):
+    def test_critical_rce_only_on_current_branch_is_capped_at_tomorrow(self):
         a, _, _ = self.acts(fixture("audit-empty.json"), fixture("audit-current.json"))
         self.assertTrue(a["before_merge"])
-        self.assertEqual(a["grid"]["uncapped_level"], "maintenant")  # raised by the RCE rule first
-        self.assertEqual(a["grid"]["level"], "demain")  # then capped
+        self.assertEqual(a["grid"]["uncapped_level"], "now")  # raised by the RCE rule first
+        self.assertEqual(a["grid"]["level"], "tomorrow")  # then capped
         self.assertEqual(a["grid"]["ceiling"]["id"], "not-in-production")
-        self.assertTrue(any("pas en production, à corriger avant le merge" in r for r in sa.human_reasons(a, GRID)))
+        self.assertTrue(any("not in production, to fix before the merge" in r for r in sa.human_reasons(a, GRID)))
 
     def test_known_exploit_cannot_break_the_ceiling(self):
         c = cfg(SECURITY_KNOWN_EXPLOITED="SA-CONTRIB-2026-0393")
         cur = make_branch("current", fixture("audit-current.json"), files(), c)
         prod = make_branch("prod", fixture("audit-empty.json"), files(), c)
         a = action_of(sa.build_actions(GRID, {"prod": prod, "current": cur}, c), "drupal/webform")
-        self.assertEqual(a["grid"]["level"], "demain")
+        self.assertEqual(a["grid"]["level"], "tomorrow")
 
     def test_minor_flaw_only_on_current_stays_low(self):
         minor = {"advisories": {"drupal/webform": [{"advisoryId": "SA-L-1", "title": "Webform - Less critical - Cross-site scripting - SA-L-1",
                                                      "affectedVersions": "<6.3.2", "severity": None, "link": None}]}}
         a, _, _ = self.acts(fixture("audit-empty.json"), minor)
-        self.assertEqual(a["grid"]["level"], "rien-a-faire-urgent")  # a cap, not a floor
-        self.assertEqual(a["grid"]["uncapped_level"], "rien-a-faire-urgent")
+        self.assertEqual(a["grid"]["level"], "not-urgent")  # a cap, not a floor
+        self.assertEqual(a["grid"]["uncapped_level"], "not-urgent")
 
     def test_present_on_prod_and_current_is_unchanged(self):
         a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-current.json"))
         self.assertFalse(a["before_merge"])
-        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None))
+        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("now", None))
 
     def test_present_only_on_prod_is_unchanged(self):
         a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-empty.json"))
         self.assertTrue(a["only_prod"])
-        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None))
+        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("now", None))
 
     def test_single_branch_analysed_rule_has_no_effect(self):
         for role in ("prod", "current"):
             a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-current.json"), single=role)
-            self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None), role)
+            self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("now", None), role)
 
     def test_decision_above_the_ceiling_is_refused_by_the_script(self):
         a, branches, c = self.acts(fixture("audit-empty.json"), fixture("audit-current.json"))
-        c["fail_on"], c["cache_ttl_days"] = "demain", 7
+        c["fail_on"], c["cache_ttl_days"] = "tomorrow", 7
         with tempfile.TemporaryDirectory() as tmp:
             acts = sa.build_actions(GRID, branches, c)
             llm = Path(tmp, "security-audit", "llm")
@@ -790,17 +815,17 @@ class CeilingTests(unittest.TestCase):
             exp = exploration_for(acts)
             (llm / "drupal__webform.exploration.json").write_text(json.dumps(exp))
             ids = sorted(x["id"] for x in action_of(acts, "drupal/webform")["advisories"])
-            dec = {"advisory_ids": ids, "level": "maintenant", "reasons": ["r"], "evidence": ["e"]}
+            dec = {"advisory_ids": ids, "level": "now", "reasons": ["r"], "evidence": ["e"]}
             (llm / "drupal__webform.decision.json").write_text(json.dumps(dec))
             queue = sa.assemble_verdicts(GRID, acts, branches, c, tmp, NOW)
             v = action_of(acts, "drupal/webform")["verdict"]
-            self.assertEqual((v["level"], v["source"]), ("demain", "grille"))
-            self.assertIn("au-dessus du plafond", queue[0]["refused"])
-            dec["level"] = "demain"
+            self.assertEqual((v["level"], v["source"]), ("tomorrow", "grid"))
+            self.assertIn("above the ceiling", queue[0]["refused"])
+            dec["level"] = "tomorrow"
             (llm / "drupal__webform.decision.json").write_text(json.dumps(dec))
             acts = sa.build_actions(GRID, branches, c)
             sa.assemble_verdicts(GRID, acts, branches, c, tmp, NOW)
-            self.assertEqual(action_of(acts, "drupal/webform")["verdict"]["source"], "analyse ciblée")
+            self.assertEqual(action_of(acts, "drupal/webform")["verdict"]["source"], "targeted analysis")
 
 
 class DefaultStateDirTests(unittest.TestCase):
@@ -819,14 +844,65 @@ class DefaultStateDirTests(unittest.TestCase):
 
 class GridTests(unittest.TestCase):
     def test_grid_is_valid_and_complete(self):
-        self.assertEqual(GRID["levels"], ["rien-a-faire-urgent", "semaine-prochaine", "demain", "maintenant"])
+        self.assertEqual(GRID["levels"], ["not-urgent", "next-week", "tomorrow", "now"])
         self.assertEqual(set(GRID["base_level"]), set(GRID["severity_order"]))
         for lv in GRID["levels"]:
-            self.assertIn(lv, GRID["labels_fr"])
+            self.assertIn(lv, GRID["labels"])
 
     def test_unknown_condition_is_refused(self):
         with self.assertRaises(ValueError):
             sa.evaluate_when(GRID, {"nonsense": 1}, {})
+
+
+class IgnoredStateTests(unittest.TestCase):
+    """Everything under <project>/.drupal-factory/ must stay out of git status, without touching a tracked file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+            subprocess.run(["git", "-C", str(self.repo), *c], check=True)
+        (self.repo / "composer.json").write_text("{}")
+        subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "init"], check=True)
+        self.state = self.repo / ".drupal-factory" / "state"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def status(self):
+        for sub in ("state/security-audit", "state/security-apply/logs", "local/logs", "knowledge"):
+            (self.repo / ".drupal-factory" / sub).mkdir(parents=True, exist_ok=True)
+            (self.repo / ".drupal-factory" / sub / "x.json").write_text("{}")
+        (self.repo / ".drupal-factory" / "anything.txt").write_text("x")
+        return subprocess.run(["git", "-C", str(self.repo), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True).stdout
+
+    def exclude(self):
+        return (self.repo / ".git" / "info" / "exclude").read_text().splitlines()
+
+    def test_whole_drupal_factory_dir_is_excluded_not_only_state(self):
+        note, warn = sa.ensure_git_ignored(self.repo, self.state)
+        self.assertIsNone(warn)
+        self.assertIn("/.drupal-factory/", self.exclude())
+        self.assertEqual(self.status(), "")
+
+    def test_a_state_only_exclusion_is_completed(self):
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "exclude").write_text("/.drupal-factory/state/\n")
+        self.assertIn(".drupal-factory/", self.status())  # the bug: local/ and the rest show as untracked
+        sa.ensure_git_ignored(self.repo, self.state)
+        self.assertEqual(self.status(), "")
+
+    def test_idempotent_and_no_tracked_file_touched(self):
+        sa.ensure_git_ignored(self.repo, self.state)
+        sa.ensure_git_ignored(self.repo, self.state)
+        self.assertEqual(self.exclude().count("/.drupal-factory/"), 1)
+        self.assertEqual(subprocess.run(["git", "-C", str(self.repo), "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout, "")
+        self.assertFalse((self.repo / ".gitignore").exists())
+
+    def test_state_outside_the_repo_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as other:
+            self.assertEqual(sa.ensure_git_ignored(self.repo, Path(other) / "state"), (None, None))
 
 
 if __name__ == "__main__":
@@ -860,7 +936,7 @@ class CollateralAndPinTests(unittest.TestCase):
         c = {x["package"]: x for x in sa.collateral_of(sim, {"v/lib"})}
         self.assertEqual({k: v["type"] for k, v in c.items()},
                          {"x/minor": "upgraded", "x/major": "upgraded", "x/down": "downgraded", "x/new": "installed", "x/old": "removed"})
-        self.assertEqual((c["x/minor"]["jump"], c["x/minor"]["major"]), ("mineur", False))
+        self.assertEqual((c["x/minor"]["jump"], c["x/minor"]["major"]), ("minor", False))
         self.assertTrue(c["x/major"]["major"])
         self.assertEqual((c["x/new"]["from"], c["x/new"]["to"]), (None, "4.3.1"))
         self.assertEqual(sa.collateral_of({"ok": False, "nothing_to_modify": False, "upgrades": sim["upgrades"]}, set()), [])
@@ -902,28 +978,28 @@ class CollateralAndPinTests(unittest.TestCase):
         self.assertEqual([(c["package"], c["type"]) for c in a["collateral"]], [("vendor/new-a", "installed"), ("vendor/new-b", "installed")])
         self.assertEqual(a["collateral"][0]["branches"], ["current"])
         self.assertEqual(a["triage"]["fix_risk"], "medium")
-        self.assertIn("le correctif ajoute, retire ou rétrograde des paquets", a["triage"]["fix_risk_reasons"])
-        self.assertTrue(any("vendor/new-a ajouté (1.5.2)" in r for r in sa.human_reasons(a, GRID)))
+        self.assertIn("the fix adds, removes or downgrades packages", a["triage"]["fix_risk_reasons"])
+        self.assertTrue(any("vendor/new-a added (1.5.2)" in r for r in sa.human_reasons(a, GRID)))
 
     def test_collateral_major_jump_is_high_risk_and_removal_medium(self):
         a = self.build(self.sim(upgrades=[{"package": "vendor/lib", "from": "1.5.0", "to": "1.5.2"}, {"package": "x/dep", "from": "1.0.0", "to": "2.0.0"}]))
         self.assertEqual(a["triage"]["fix_risk"], "high")
-        self.assertIn("le correctif fait un saut de version majeure sur un autre paquet", a["triage"]["fix_risk_reasons"])
+        self.assertIn("the fix makes a major version jump on another package", a["triage"]["fix_risk_reasons"])
         b = self.build(self.sim(removals=[{"package": "x/old", "from": "0.9.0"}]))
         self.assertEqual((b["collateral"][0]["type"], b["triage"]["fix_risk"]), ("removed", "medium"))
 
     def test_page_shows_the_collateral_box_and_keeps_its_guarantees(self):
         a = self.build(self.sim(installs=[{"package": "vendor/<new>", "to": "1.5.2"}]))
-        a["verdict"] = {"level": "demain", "label": "Demain", "provisional": False, "source": "grille", "reasons": ["r"], "evidence": [], "critical_checks": [],
+        a["verdict"] = {"level": "tomorrow", "label": "Demain", "provisional": False, "source": "grid", "reasons": ["r"], "evidence": [], "critical_checks": [],
                         "signature": {"digest": "d", "generated_at": "t", "grid_sha": "g", "lock_sha": {"current": "abcdef123456"}}}
         html = rep.render_collateral(a)
-        self.assertIn("Effets collatéraux de la mise à jour (1)", html)
+        self.assertIn("Collateral effects of the update (1)", html)
         self.assertIn("<details class=\"collateral\" open>", html)  # something is added: open
         self.assertIn("vendor/&lt;new&gt;", html)
-        self.assertIn("ajouté", html)
+        self.assertIn("added", html)
         self.assertIn("vendor/lib ~1.5.2", html)
         self.assertEqual(rep.render_collateral({"collateral": [], "pins": {}, "pin_failed": []}), "")
-        quiet = rep.render_collateral({"collateral": [{"package": "x/y", "type": "upgraded", "from": "1.0.0", "to": "1.0.1", "jump": "correctif", "major": False, "branches": ["prod"]}],
+        quiet = rep.render_collateral({"collateral": [{"package": "x/y", "type": "upgraded", "from": "1.0.0", "to": "1.0.1", "jump": "patch", "major": False, "branches": ["prod"]}],
                                        "pins": {}, "pin_failed": []})
         self.assertNotIn(" open", quiet)
 
@@ -937,9 +1013,9 @@ class ExposureCeilingTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_case(self, reach, status="verified", registration=None, roles="", cur_only=False, level="maintenant", per=None):
+    def run_case(self, reach, status="verified", registration=None, roles="", cur_only=False, level="now", per=None):
         c = cfg(SECURITY_TRUSTED_ROLES=roles)
-        c["fail_on"], c["cache_ttl_days"] = "demain", 7
+        c["fail_on"], c["cache_ttl_days"] = "tomorrow", 7
         cur = make_branch("current", fixture("audit-current.json"), files(), c)
         prod = make_branch("prod", fixture("audit-empty.json" if cur_only else "audit-current.json"), files(), c)
         branches = {"prod": prod, "current": cur}
@@ -962,50 +1038,50 @@ class ExposureCeilingTests(unittest.TestCase):
 
     def test_anonymous_has_no_ceiling(self):
         a, _ = self.run_case("anonymous")
-        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("maintenant", None))
+        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("now", None))
 
     def test_authenticated_is_capped_at_demain_when_registration_is_closed(self):
         a, _ = self.run_case("authenticated", registration=self.CLOSED)
         v = a["verdict"]
-        self.assertEqual((v["level"], v["source"], v["uncapped_level"], v["exposure_ceiling"]["max_level"]), ("demain", "grille", "maintenant", "demain"))
-        self.assertIn("Plafond d'exposition « Demain »", " ".join(v["reasons"]))
+        self.assertEqual((v["level"], v["source"], v["uncapped_level"], v["exposure_ceiling"]["max_level"]), ("tomorrow", "grid", "now", "tomorrow"))
+        self.assertIn("Exposure ceiling \"Tomorrow\"", " ".join(v["reasons"]))
 
     def test_the_decision_above_the_exposure_ceiling_is_refused_and_the_grid_level_is_capped(self):
-        a, queue = self.run_case("authenticated", registration=self.CLOSED, level="maintenant")
+        a, queue = self.run_case("authenticated", registration=self.CLOSED, level="now")
         v = a["verdict"]
-        self.assertEqual((v["source"], v["level"]), ("grille", "demain"))  # grid said maintenant, capped; the decision was refused
-        self.assertEqual(v["uncapped_level"], "maintenant")
-        self.assertEqual(a["grid"]["uncapped_level"], "maintenant")
-        self.assertIn("au-dessus du plafond d'exposition", queue[0]["refused"])
-        ok, _ = self.run_case("authenticated", registration=self.CLOSED, level="demain")
-        self.assertEqual((ok["verdict"]["source"], ok["verdict"]["level"]), ("analyse ciblée", "demain"))
+        self.assertEqual((v["source"], v["level"]), ("grid", "tomorrow"))  # grid said now, capped; the decision was refused
+        self.assertEqual(v["uncapped_level"], "now")
+        self.assertEqual(a["grid"]["uncapped_level"], "now")
+        self.assertIn("above the exposure ceiling", queue[0]["refused"])
+        ok, _ = self.run_case("authenticated", registration=self.CLOSED, level="tomorrow")
+        self.assertEqual((ok["verdict"]["source"], ok["verdict"]["level"]), ("targeted analysis", "tomorrow"))
 
     def test_trusted_is_capped_at_demain_with_its_reason(self):
         a, _ = self.run_case("trusted", roles="content_editor,administrator")
         ec = a["verdict"]["exposure_ceiling"]
-        self.assertEqual((a["verdict"]["level"], ec["max_level"], ec["reachable_by"]), ("demain", "demain", "trusted"))
-        self.assertIn("exige un compte de confiance", ec["text"])
+        self.assertEqual((a["verdict"]["level"], ec["max_level"], ec["reachable_by"]), ("tomorrow", "tomorrow", "trusted"))
+        self.assertIn("requires a trusted account", ec["text"])
 
     def test_admin_is_capped_at_semaine_prochaine(self):
-        a, _ = self.run_case("admin", level="maintenant")  # refused (above the cap): the grid level is capped
-        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]["max_level"], a["verdict"]["uncapped_level"]), ("semaine-prochaine", "semaine-prochaine", "maintenant"))
-        self.assertIn("un administrateur peut déjà tout faire", a["verdict"]["exposure_ceiling"]["text"])
+        a, _ = self.run_case("admin", level="now")  # refused (above the cap): the grid level is capped
+        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]["max_level"], a["verdict"]["uncapped_level"]), ("next-week", "next-week", "now"))
+        self.assertIn("whoever holds it can already do everything", a["verdict"]["exposure_ceiling"]["text"])
 
     def test_unknown_none_and_unverifiable_have_no_ceiling(self):
         for reach, status in (("unknown", "verified"), ("none", "verified"), ("unknown", "unverifiable")):
-            a, _ = self.run_case(reach, status=status) if status == "verified" else (self.run_case(reach, status=status, level="maintenant")[0], None)
+            a, _ = self.run_case(reach, status=status) if status == "verified" else (self.run_case(reach, status=status, level="now")[0], None)
             self.assertIsNone(a["verdict"]["exposure_ceiling"], (reach, status))
-            self.assertEqual(a["verdict"]["level"], "maintenant", (reach, status))
+            self.assertEqual(a["verdict"]["level"], "now", (reach, status))
 
     def test_mixed_advisories_the_most_exposed_wins(self):
         acts_ids = None
         a, _ = self.run_case("admin", per={"SA-CONTRIB-2026-0393": "anonymous"})
         self.assertIsNone(a["verdict"]["exposure_ceiling"])
-        self.assertEqual(a["verdict"]["level"], "maintenant")
-        # authenticated + admin: the cap of the most exposed (authenticated -> demain), not the admin one
+        self.assertEqual(a["verdict"]["level"], "now")
+        # authenticated + admin: the cap of the most exposed (authenticated -> tomorrow), not the admin one
         b, _ = self.run_case("admin", per={"SA-CONTRIB-2026-0393": "authenticated"}, registration=self.CLOSED)
         self.assertEqual(b["verdict"]["exposure_ceiling"]["reachable_by"], "authenticated")
-        self.assertEqual(b["verdict"]["level"], "demain")
+        self.assertEqual(b["verdict"]["level"], "tomorrow")
 
     def test_an_advisory_of_max_severity_without_verified_status_means_no_ceiling(self):
         c = cfg()
@@ -1020,14 +1096,14 @@ class ExposureCeilingTests(unittest.TestCase):
         reg = {"open": True, "evidence": ["config/sync/user.settings.yml:5 => register: visitors"]}
         a, _ = self.run_case("authenticated", registration=reg)
         v = a["verdict"]
-        self.assertEqual((v["level"], v["exposure_ceiling"]), ("maintenant", None))
-        self.assertIn("Inscription ouverte", " ".join(v["reasons"]))
+        self.assertEqual((v["level"], v["exposure_ceiling"]), ("now", None))
+        self.assertIn("Registration open", " ".join(v["reasons"]))
         self.assertIn("register: visitors", " ".join(v["reasons"]))
 
     def test_registration_unknown_or_unproven_means_no_ceiling(self):
         for reg in (None, {"open": "unknown", "evidence": ["x"]}, {"open": False, "evidence": []}):
             a, _ = self.run_case("authenticated", registration=reg)
-            self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("maintenant", None), reg)
+            self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("now", None), reg)
 
     def test_empty_trusted_roles_never_produce_trusted(self):
         # an exploration that says "trusted" with no SECURITY_TRUSTED_ROLES is refused (the file is ignored: no cap from it)
@@ -1038,7 +1114,7 @@ class ExposureCeilingTests(unittest.TestCase):
             row["reachable_by"] = "trusted"
         ok, why = sa.validate_llm(GRID, "exploration", exp, a, trusted_roles=[])
         self.assertFalse(ok)
-        self.assertIn("SECURITY_TRUSTED_ROLES est vide", why)
+        self.assertIn("SECURITY_TRUSTED_ROLES is empty", why)
         self.assertTrue(sa.validate_llm(GRID, "exploration", exp, a, trusted_roles=["content_editor"])[0])
         # robustness of the cap itself: trusted without roles is read as authenticated
         self.assertEqual(sa.exposure_ceiling(GRID, a, dict(exp, per_advisory=[], registration=self.CLOSED), [])[0], None)
@@ -1051,11 +1127,11 @@ class ExposureCeilingTests(unittest.TestCase):
 
     def test_cumulates_with_not_in_production_the_lowest_wins(self):
         a, _ = self.run_case("authenticated", registration=self.CLOSED, cur_only=True)
-        self.assertEqual(a["grid"]["ceiling"]["max_level"], "demain")  # not in production
-        self.assertEqual(a["verdict"]["level"], "demain")
-        b, _ = self.run_case("admin", cur_only=True, level="semaine-prochaine")
-        self.assertEqual(b["verdict"]["level"], "semaine-prochaine")  # admin cap is lower than the not-in-production one
-        self.assertEqual(b["verdict"]["exposure_ceiling"]["max_level"], "semaine-prochaine")
+        self.assertEqual(a["grid"]["ceiling"]["max_level"], "tomorrow")  # not in production
+        self.assertEqual(a["verdict"]["level"], "tomorrow")
+        b, _ = self.run_case("admin", cur_only=True, level="next-week")
+        self.assertEqual(b["verdict"]["level"], "next-week")  # admin cap is lower than the not-in-production one
+        self.assertEqual(b["verdict"]["exposure_ceiling"]["max_level"], "next-week")
 
     def test_grid_has_no_role_or_package_name_hard_coded(self):
         spec = GRID["exposure_ceilings"]

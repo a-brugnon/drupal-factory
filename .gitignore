@@ -2,3 +2,6 @@
 *.log
 __pycache__/
 .idea/
+# a real project profile never belongs to the plugin repository
+profile.env
+.drupal-factory/

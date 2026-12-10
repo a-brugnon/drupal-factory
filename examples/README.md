@@ -1,4 +1,9 @@
-# Documentation example
+# Examples
+
+`security-profile.env.example` is a generic, ready-to-copy set of settings for the security audit and apply commands
+(copy it to `<project>/.drupal-factory/profile.env`; the real profile of a project never lives in the plugin, and never holds a secret).
+
+## Documentation example
 
 `docs/` is a small, complete example of the documentation tree the plugin's reviewers expect from a
 project: one fictional module (`acme_event`) and one endpoint (`events`). The blank starting points

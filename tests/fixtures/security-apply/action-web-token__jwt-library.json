@@ -35,7 +35,7 @@
   "4.2.10",
   "4.3.1"
  ],
- "jump": "correctif",
+ "jump": "patch",
  "advisory_count": 2,
  "severity_max": "unknown",
  "classes": [
@@ -90,7 +90,7 @@
     "4.2.10",
     "4.3.1"
    ],
-   "jump": "correctif",
+   "jump": "patch",
    "advisory_ids": [
     "PKSA-y3xw-khw2-xjb1",
     "PKSA-jdx3-g8fs-b4gf"
@@ -134,7 +134,7 @@
     "4.2.10",
     "4.3.1"
    ],
-   "jump": "correctif",
+   "jump": "patch",
    "advisory_ids": [
     "PKSA-y3xw-khw2-xjb1",
     "PKSA-jdx3-g8fs-b4gf"
@@ -443,9 +443,9 @@
   "watched": null
  },
  "grid": {
-  "base_level": "semaine-prochaine",
-  "level": "semaine-prochaine",
-  "uncapped_level": "semaine-prochaine",
+  "base_level": "next-week",
+  "level": "next-week",
+  "uncapped_level": "next-week",
   "adjustments": [],
   "ceiling": null,
   "needs": {
@@ -455,9 +455,9 @@
  },
  "ignored": null,
  "verdict": {
-  "level": "semaine-prochaine",
-  "source": "grille",
-  "grid_level": "semaine-prochaine",
+  "level": "next-week",
+  "source": "grid",
+  "grid_level": "next-week",
   "provisional": false,
   "stale": null,
   "reasons": [

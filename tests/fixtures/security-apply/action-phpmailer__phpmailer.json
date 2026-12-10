@@ -20,7 +20,7 @@
    "type": "upgraded",
    "from": "7.17.2",
    "to": "7.17.5",
-   "jump": "correctif",
+   "jump": "patch",
    "major": false,
    "branches": [
     "prod",
@@ -32,7 +32,7 @@
    "type": "upgraded",
    "from": "2.13.6",
    "to": "2.13.7",
-   "jump": "correctif",
+   "jump": "patch",
    "major": false,
    "branches": [
     "prod",
@@ -44,7 +44,7 @@
    "type": "upgraded",
    "from": "v1.43.3",
    "to": "v1.44.1",
-   "jump": "mineur",
+   "jump": "minor",
    "major": false,
    "branches": [
     "prod",
@@ -56,7 +56,7 @@
    "type": "upgraded",
    "from": "v1.43.3",
    "to": "v1.44.1",
-   "jump": "mineur",
+   "jump": "minor",
    "major": false,
    "branches": [
     "prod",
@@ -68,7 +68,7 @@
    "type": "upgraded",
    "from": "v1.43.0",
    "to": "v1.44.1",
-   "jump": "mineur",
+   "jump": "minor",
    "major": false,
    "branches": [
     "prod",
@@ -80,7 +80,7 @@
    "type": "upgraded",
    "from": "v1.43.0",
    "to": "v1.44.1",
-   "jump": "mineur",
+   "jump": "minor",
    "major": false,
    "branches": [
     "prod",
@@ -106,7 +106,7 @@
    "requires_target": "^7.4.0 || ^6.6.3",
    "root_constraint": "^1.4",
    "root_allows": true,
-   "jump": "mineur",
+   "jump": "minor",
    "candidates": [
     {
      "version": "1.5.0",
@@ -180,7 +180,7 @@
  "fix_bounds": [
   "7.4.0"
  ],
- "jump": "majeur",
+ "jump": "major",
  "advisory_count": 8,
  "severity_max": "unknown",
  "classes": [
@@ -341,7 +341,7 @@
    "fix_bounds": [
     "7.4.0"
    ],
-   "jump": "majeur",
+   "jump": "major",
    "advisory_ids": [
     "PKSA-b33s-bn63-h4tb",
     "PKSA-21th-zvqq-b2bv",
@@ -371,7 +371,7 @@
       "requires_target": "^7.4.0 || ^6.6.3",
       "root_constraint": "^1.4",
       "root_allows": true,
-      "jump": "mineur",
+      "jump": "minor",
       "candidates": [
        {
         "version": "1.5.0",
@@ -534,7 +534,7 @@
      "type": "upgraded",
      "from": "7.17.2",
      "to": "7.17.5",
-     "jump": "correctif",
+     "jump": "patch",
      "major": false
     },
     {
@@ -542,7 +542,7 @@
      "type": "upgraded",
      "from": "2.13.6",
      "to": "2.13.7",
-     "jump": "correctif",
+     "jump": "patch",
      "major": false
     },
     {
@@ -550,7 +550,7 @@
      "type": "upgraded",
      "from": "v1.43.3",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -558,7 +558,7 @@
      "type": "upgraded",
      "from": "v1.43.3",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -566,7 +566,7 @@
      "type": "upgraded",
      "from": "v1.43.0",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -574,7 +574,7 @@
      "type": "upgraded",
      "from": "v1.43.0",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     }
    ],
@@ -592,7 +592,7 @@
    "fix_bounds": [
     "7.4.0"
    ],
-   "jump": "majeur",
+   "jump": "major",
    "advisory_ids": [
     "PKSA-b33s-bn63-h4tb",
     "PKSA-21th-zvqq-b2bv",
@@ -622,7 +622,7 @@
       "requires_target": "^7.4.0 || ^6.6.3",
       "root_constraint": "^1.4",
       "root_allows": true,
-      "jump": "mineur",
+      "jump": "minor",
       "candidates": [
        {
         "version": "1.5.0",
@@ -785,7 +785,7 @@
      "type": "upgraded",
      "from": "7.17.2",
      "to": "7.17.5",
-     "jump": "correctif",
+     "jump": "patch",
      "major": false
     },
     {
@@ -793,7 +793,7 @@
      "type": "upgraded",
      "from": "2.13.6",
      "to": "2.13.7",
-     "jump": "correctif",
+     "jump": "patch",
      "major": false
     },
     {
@@ -801,7 +801,7 @@
      "type": "upgraded",
      "from": "v1.43.3",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -809,7 +809,7 @@
      "type": "upgraded",
      "from": "v1.43.3",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -817,7 +817,7 @@
      "type": "upgraded",
      "from": "v1.43.0",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     },
     {
@@ -825,7 +825,7 @@
      "type": "upgraded",
      "from": "v1.43.0",
      "to": "v1.44.1",
-     "jump": "mineur",
+     "jump": "minor",
      "major": false
     }
    ],
@@ -1021,9 +1021,9 @@
   "watched": null
  },
  "grid": {
-  "base_level": "semaine-prochaine",
-  "level": "semaine-prochaine",
-  "uncapped_level": "semaine-prochaine",
+  "base_level": "next-week",
+  "level": "next-week",
+  "uncapped_level": "next-week",
   "adjustments": [
    {
     "id": "fix-risk-high",
@@ -1039,9 +1039,9 @@
  },
  "ignored": null,
  "verdict": {
-  "level": "semaine-prochaine",
-  "source": "grille",
-  "grid_level": "semaine-prochaine",
+  "level": "next-week",
+  "source": "grid",
+  "grid_level": "next-week",
   "provisional": false,
   "stale": null,
   "reasons": [

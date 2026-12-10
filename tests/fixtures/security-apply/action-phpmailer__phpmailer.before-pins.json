@@ -27,7 +27,7 @@
    "requires_target": "^7.4.0 || ^6.6.3",
    "root_constraint": "^1.4",
    "root_allows": true,
-   "jump": "mineur",
+   "jump": "minor",
    "candidates": [
     {
      "version": "1.5.0",
@@ -101,7 +101,7 @@
  "fix_bounds": [
   "7.4.0"
  ],
- "jump": "majeur",
+ "jump": "major",
  "advisory_count": 8,
  "severity_max": "unknown",
  "classes": [
@@ -262,7 +262,7 @@
    "fix_bounds": [
     "7.4.0"
    ],
-   "jump": "majeur",
+   "jump": "major",
    "advisory_ids": [
     "PKSA-b33s-bn63-h4tb",
     "PKSA-21th-zvqq-b2bv",
@@ -292,7 +292,7 @@
       "requires_target": "^7.4.0 || ^6.6.3",
       "root_constraint": "^1.4",
       "root_allows": true,
-      "jump": "mineur",
+      "jump": "minor",
       "candidates": [
        {
         "version": "1.5.0",
@@ -412,7 +412,7 @@
    "fix_bounds": [
     "7.4.0"
    ],
-   "jump": "majeur",
+   "jump": "major",
    "advisory_ids": [
     "PKSA-b33s-bn63-h4tb",
     "PKSA-21th-zvqq-b2bv",
@@ -442,7 +442,7 @@
       "requires_target": "^7.4.0 || ^6.6.3",
       "root_constraint": "^1.4",
       "root_allows": true,
-      "jump": "mineur",
+      "jump": "minor",
       "candidates": [
        {
         "version": "1.5.0",
@@ -737,9 +737,9 @@
   "watched": null
  },
  "grid": {
-  "base_level": "semaine-prochaine",
-  "level": "semaine-prochaine",
-  "uncapped_level": "semaine-prochaine",
+  "base_level": "next-week",
+  "level": "next-week",
+  "uncapped_level": "next-week",
   "adjustments": [
    {
     "id": "fix-risk-high",
@@ -755,9 +755,9 @@
  },
  "ignored": null,
  "verdict": {
-  "level": "semaine-prochaine",
-  "source": "grille",
-  "grid_level": "semaine-prochaine",
+  "level": "next-week",
+  "source": "grid",
+  "grid_level": "next-week",
   "provisional": false,
   "stale": null,
   "reasons": [

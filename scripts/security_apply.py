@@ -11,7 +11,7 @@ commands/module-security-apply.md. Subcommands:
   changed   packages whose version changed between two composer.lock files (collateral updates)
   collateral compare the lock changes of a run with what the auditor announced (any difference = stop and rollback)
   jsondiff  which requirements of composer.json changed (only a constraint widening that was approved may change it)
-  phpunit-scope  modules to test for an action (the custom modules using the package, else the whole custom suite)
+  phpunit-scope  modules to test for an action (only the custom modules that use the package; none = phpunit not run)
 
 Plan decisions (one per action of the report):
   apply          to be applied (flag `bypass` set when the verdict alone would not select it)
@@ -42,7 +42,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import security_audit as sa  # noqa: E402  (the auditor: grid, Branch, composer audit, versions)
 
-DEFAULT_LEVELS = ("maintenant", "demain")
+DEFAULT_LEVELS = ("now", "tomorrow")
+# Level identifiers used before the plugin switched to English: accepted in SECURITY_APPLY_LEVELS and converted.
+LEVEL_ALIASES = {"maintenant": "now", "demain": "tomorrow", "semaine-prochaine": "next-week", "rien-a-faire-urgent": "not-urgent"}
+MIN_SCHEMA = 2  # report.json schema written since the English identifiers
 EXIT_STALE = 4
 EXIT_NO_REPORT = 5
 
@@ -63,27 +66,36 @@ def report_lock_hash(report):
     return None, None
 
 
+def legacy_report(report):
+    """Why a report cannot be consumed as is (written by a plugin version with French identifiers), else None."""
+    levels = {(a.get("verdict") or {}).get("level") for a in report.get("actions") or []}
+    if levels & set(LEVEL_ALIASES) or report.get("schema_version", MIN_SCHEMA) < MIN_SCHEMA:
+        return ("the report was written by an older plugin version (French level identifiers, schema "
+                f"{report.get('schema_version', 1)}): re-run the audit")
+    return None
+
+
 def freshness(report, lock_path):
     """('fresh'|'stale'|'no-lock', message)."""
     want, role = report_lock_hash(report)
     p = Path(lock_path)
     if want is None or not p.exists():
-        return "no-lock", f"composer.lock ou hash du verdict introuvable ({lock_path})"
+        return "no-lock", f"composer.lock or verdict hash not found ({lock_path})"
     have = sa.sha(p.read_text())
     if have != want:
-        return "stale", (f"le composer.lock de l'arbre de travail ({have[:12]}) n'est plus celui du verdict "
-                         f"({want[:12]}, branche {role}) : le rapport est périmé")
-    return "fresh", f"composer.lock {have[:12]} identique à celui du verdict (branche {role})"
+        return "stale", (f"the working tree composer.lock ({have[:12]}) is no longer the one of the verdict "
+                         f"({want[:12]}, branch {role}): the report is stale")
+    return "fresh", f"composer.lock {have[:12]} identical to the one of the verdict (branch {role})"
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------------------------------------------
 def parse_levels(raw, grid_levels):
-    levels = [x.strip() for x in (raw or "").replace(";", ",").split(",") if x.strip()] or list(DEFAULT_LEVELS)
+    levels = [LEVEL_ALIASES.get(x.strip(), x.strip()) for x in (raw or "").replace(";", ",").split(",") if x.strip()] or list(DEFAULT_LEVELS)
     bad = [x for x in levels if x not in grid_levels]
     if bad:
-        raise ValueError(f"SECURITY_APPLY_LEVELS: niveau inconnu {bad} (niveaux de la grille : {', '.join(grid_levels)})")
+        raise ValueError(f"SECURITY_APPLY_LEVELS: unknown level {bad} (grid levels: {', '.join(grid_levels)}; French aliases are accepted)")
     return levels
 
 
@@ -175,16 +187,16 @@ def collateral_of(action):
                 if key not in seen:
                     seen.add(key)
                     jump = sa.jump_kind(c.get("from"), c.get("to"))
-                    out.append({"package": c["package"], "type": "upgraded", "from": c.get("from"), "to": c.get("to"), "jump": jump, "major": jump == "majeur"})
+                    out.append({"package": c["package"], "type": "upgraded", "from": c.get("from"), "to": c.get("to"), "jump": jump, "major": jump == "major"})
     return out
 
 
-COLLATERAL_FR = {"installed": "ajouté", "upgraded": "mis à jour", "downgraded": "rétrogradé", "removed": "retiré"}
+COLLATERAL_LABEL = {"installed": "added", "upgraded": "updated", "downgraded": "downgraded", "removed": "removed"}
 
 
 def collateral_text(c):
     v = {"installed": f"{c.get('to')}", "removed": f"{c.get('from')}"}.get(c["type"], f"{c.get('from')} -> {c.get('to')}")
-    return f"{c['package']} {COLLATERAL_FR.get(c['type'], c['type'])} ({v})" + (", saut majeur" if c.get("major") else "")
+    return f"{c['package']} {COLLATERAL_LABEL.get(c['type'], c['type'])} ({v})" + (", major jump" if c.get("major") else "")
 
 
 def _ver(v):
@@ -213,15 +225,56 @@ def compare_collateral(own, announced, changed):
     return {"unexpected": unexpected, "missing": missing}
 
 
-def phpunit_scope(decision, custom_dir):
-    """Which tests when only composer.lock changes: the custom modules whose code uses the package (or its parents); when none does,
-    the whole custom suite (`--changed` maps a lock change to no module, so it would run nothing)."""
+def _info_dependencies(text):
+    """Module names listed under `dependencies:` of a .info.yml (`drupal:node`, `token:token (>=1.0)`, `- token`) -> {'node', 'token'}."""
+    deps, inside = set(), False
+    for ln in text.splitlines():
+        if re.match(r"^dependencies\s*:", ln):
+            inside = True
+            continue
+        if inside and ln.strip() and not ln.startswith((" ", "\t", "-")):
+            inside = False
+        m = re.match(r"^\s*-\s*['\"]?([^'\"\s(]+)", ln) if inside else None
+        if m:
+            deps.add(m.group(1).split(":")[-1])
+    return deps
+
+
+def custom_modules_depending_on(custom_dir, names, repo=None):
+    """Custom modules (info.yml outside tests/) whose `dependencies:` list one of `names` (Drupal module machine names)."""
+    root = Path(repo or ".") / custom_dir
+    found = {}
+    for info in sorted(root.rglob("*.info.yml")) if root.is_dir() else []:
+        if "tests" in info.relative_to(root).parts:
+            continue
+        mod = info.name[: -len(".info.yml")]
+        try:
+            deps = _info_dependencies(info.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        hit = sorted((deps & set(names)) - {mod})
+        if hit:
+            found[mod] = hit
+    return found
+
+
+def phpunit_scope(decision, custom_dir, repo=None):
+    """Which tests for an action when only composer.lock changes: ONLY the custom modules that use the package, by direct usage in their
+    code or by a Drupal module dependency (their .info.yml depends on the package's Drupal module). Never the whole suite by default:
+    mode 'modules' (run them), 'none' (no custom code uses the package: phpunit is not run, the smoke test and the re-audit are the proof)."""
     files = (decision.get("usage") or {}).get("files") or []
     prefix = custom_dir.rstrip("/") + "/"
-    mods = sorted({f[len(prefix):].split("/")[0] for f in files if f.startswith(prefix)})
-    if mods:
-        return {"mode": "modules", "modules": mods, "why": f"modules custom qui utilisent le paquet : {', '.join(mods)}"}
-    return {"mode": "all", "modules": [], "why": "aucun module custom n'utilise le paquet : suite custom complète (--changed ne couvre pas un changement de composer.lock seul)"}
+    direct = sorted({f[len(prefix):].split("/")[0] for f in files if f.startswith(prefix)})
+    deps = custom_modules_depending_on(custom_dir, decision.get("drupal_modules") or [], repo)
+    mods = sorted(set(direct) | set(deps))
+    if not mods:
+        return {"mode": "none", "modules": [], "why": "no custom code uses the package (no direct usage, no custom module depending on its Drupal module)"}
+    parts = []
+    if direct:
+        parts.append(f"direct usage: {', '.join(direct)}")
+    if deps:
+        parts.append("Drupal module dependency: " + ", ".join(f"{m} (on {', '.join(h)})" for m, h in sorted(deps.items())))
+    return {"mode": "modules", "modules": mods, "why": "custom modules that use the package, " + "; ".join(parts)}
 
 
 def json_changes(before, after):
@@ -259,57 +312,58 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
     """One decision for one action. Pure: everything it needs is in its arguments."""
     pkg, verdict = action["package"], action["verdict"]
     usage_fn = usage_fn or (lambda act, package=None: usage_of(act))
-    level, label = verdict["level"], verdict.get("label") or grid["labels_fr"].get(verdict["level"], verdict["level"])
+    level, label = verdict["level"], verdict.get("label") or grid["labels"].get(verdict["level"], verdict["level"])
     d = {"id": action["id"], "package": pkg, "level": level, "label": label, "installed": action.get("installed"),
          "target": action.get("target"), "jump": action.get("jump"), "command": action.get("command"), "branches": action.get("branches"),
          "before_merge": bool(action.get("before_merge")), "dev": bool(action.get("dev")), "decision": "apply", "bypass": None,
-         "reasons": [], "impact": None, "question": None, "proof": None}
+         "reasons": [], "impact": None, "question": None, "proof": None,
+         "drupal_modules": (action.get("triage") or {}).get("drupal_modules") or []}
     forced = pkg in force or all_flag
     selected = level in levels and not action.get("ignored")
     if not selected:
-        why = (f"ignoré par la configuration ({action['ignored']})" if action.get("ignored")
-               else f"niveau « {label} » hors de SECURITY_APPLY_LEVELS ({','.join(levels)})")
+        why = (f"ignored by the configuration ({action['ignored']})" if action.get("ignored")
+               else f"level \"{label}\" outside SECURITY_APPLY_LEVELS ({','.join(levels)})")
         if not forced:
-            d.update(decision="skip", reasons=[why + " ; contournement possible : --force " + pkg + " ou --all"])
+            d.update(decision="skip", reasons=[why + "; bypass possible: --force " + pkg + " or --all"])
             return d
         via = f"--force {pkg}" if pkg in force else "--all"
         d["bypass"] = {"verdict": label, "level": level, "flag": via,
-                       "text": f"appliqué malgré le verdict {label}, raison : flag {via}"}
-        d["reasons"].append(why + f" ; contourné par {via}")
+                       "text": f"applied despite the verdict {label}, reason: flag {via}"}
+        d["reasons"].append(why + f"; bypassed by {via}")
     # Hard stops, never worked around by editing composer.json
     patches = patches_of(action)
     if patches:
         d.update(decision="blocked", impact={"kind": "patch-local", "patches": patches})
-        d["reasons"].append("patch local sur le paquet ou une mise à jour collatérale : stop, signalé, jamais contourné ("
+        d["reasons"].append("local patch on the package or on a collateral update: stop, reported, never bypassed ("
                             + ", ".join(sorted({p["path"] for p in patches})) + ")")
         return d
     if not action.get("target"):
         d.update(decision="blocked", impact={"kind": "no-fix"})
-        d["reasons"].append("aucune version corrective connue pour ce paquet")
+        d["reasons"].append("no known fixed version for this package")
         return d
     blockers = blockers_of(action)
     parents = []
     ups = [u for u in action.get("unblock_with") or [] if isinstance(u, dict)]
     if action.get("unresolved_blockers"):
-        un = "; ".join(f"{x.get('by')}" + (f" {x['version']}" if x.get("version") else "") + f" exige {x.get('constraint')} ({x.get('reason', 'sans issue')})"
+        un = "; ".join(f"{x.get('by')}" + (f" {x['version']}" if x.get("version") else "") + f" requires {x.get('constraint')} ({x.get('reason', 'no way out')})"
                        for x in action["unresolved_blockers"])
         d.update(decision="blocked", impact={"kind": "fix-blocked", "constraints": blockers, "unresolved": action["unresolved_blockers"]})
-        d["reasons"].append(f"correctif {action['target']} bloqué par une contrainte sans issue trouvée par l'auditeur ({un}) : "
-                            "pas résolu en éditant composer.json ; ticket de suivi")
+        d["reasons"].append(f"fix {action['target']} blocked by a constraint with no way out found by the auditor ({un}): "
+                            "not solved by editing composer.json; follow-up ticket")
         return d
     if blockers:
         parents = unblock_packages(action, blockers)
-        txt = "; ".join(f"{b['by']}" + (f" {b['version']}" if b.get("version") else "") + f" exige {b['constraint']}" for b in blockers)
+        txt = "; ".join(f"{b['by']}" + (f" {b['version']}" if b.get("version") else "") + f" requires {b['constraint']}" for b in blockers)
         d["impact"] = {"kind": "fix-blocked", "constraints": blockers}
         if not parents:
             d["decision"] = "blocked"
-            d["reasons"].append(f"correctif {action['target']} bloqué par une contrainte ({txt}) et aucun paquet parent débloquant n'est connu : "
-                                "pas résolu en éditant composer.json ; ticket de suivi")
+            d["reasons"].append(f"fix {action['target']} blocked by a constraint ({txt}) and no unblocking parent package is known: "
+                                "not solved by editing composer.json; follow-up ticket")
             return d
         if any(u.get("validated_by_dry_run") is False for u in ups):
             d["decision"] = "blocked"
-            d["reasons"].append(f"la simulation composer update --dry-run de l'ensemble ({', '.join(parents + [pkg])}) n'est pas concluante pour {pkg} "
-                                f"(cible {action['target']} non atteinte) : stop, signalé, la contrainte n'est pas élargie en silence")
+            d["reasons"].append(f"the composer update --dry-run simulation of the whole set ({', '.join(parents + [pkg])}) is inconclusive for {pkg} "
+                                f"(target {action['target']} not reached): stop, reported, the constraint is not widened silently")
             return d
         # composite action: the blocking parent(s) and the vulnerable package are updated together, one ticket
         d["composite"] = {"parents": parents, "blocked_by": blockers, "why": txt,
@@ -318,20 +372,20 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
                                                                   "validated_by_dry_run", "branches")} for u in ups],
                           "validated_by_dry_run": next((u["validated_by_dry_run"] for u in ups if "validated_by_dry_run" in u), None)}
         d["command"] = d["composite"]["command"]
-        d["reasons"].append(f"action composite : {', '.join(parents)} est mis à jour avec {pkg} car {txt}")
+        d["reasons"].append(f"composite action: {', '.join(parents)} is updated with {pkg} because {txt}")
         if d["composite"]["validated_by_dry_run"] is None:
-            d["reasons"].append("simulation de l'ensemble indisponible lors de l'audit : confirmation seulement à l'application")
+            d["reasons"].append("simulation of the whole set unavailable during the audit: confirmation only at apply time")
     d["with"] = pins_of(action)
     if d["with"]:
-        d["reasons"].append("versions épinglées (--with, composer.json intact) : " + ", ".join(f"{k}:{v}" for k, v in sorted(d["with"].items())))
+        d["reasons"].append("pinned versions (--with, composer.json untouched): " + ", ".join(f"{k}:{v}" for k, v in sorted(d["with"].items())))
     elif action.get("pin_failed"):
-        d["reasons"].append("la résolution épinglée a échoué lors de l'audit : l'ensemble annoncé est celui de la simulation sans épingle")
+        d["reasons"].append("the pinned resolution failed during the audit: the announced set is the one of the unpinned simulation")
     # Impact rule: major jump (of the package or of its blocking parent) with a direct usage, or a local patch on a parent
     for par in parents:
         pp = [x for x in (usage_fn(action, par).get("patches") or [])]
         if pp:
             d.update(decision="blocked", impact={"kind": "patch-local", "patches": pp})
-            d["reasons"].append(f"patch local sur le paquet parent {par} : stop, signalé, jamais contourné")
+            d["reasons"].append(f"local patch on the parent package {par}: stop, reported, never bypassed")
             return d
     u = usage_fn(action)
     for par in parents:
@@ -345,8 +399,8 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
     if wide:
         d["widen"] = wide
         impacts.append({"kind": "constraint-widening", "constraints": wide})
-        questions.append("Élargissement de contrainte dans composer.json (" + ", ".join(f"{k} -> {v}" for k, v in sorted(wide.items()))
-                         + ") : la contrainte du projet change, hors du seul composer.lock.")
+        questions.append("Constraint widening in composer.json (" + ", ".join(f"{k} -> {v}" for k, v in sorted(wide.items()))
+                         + "): the project constraint changes, beyond composer.lock alone.")
     # b. collateral announced by the auditor's simulation
     coll = collateral_of(action)
     if coll:
@@ -354,33 +408,33 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
         loud = [c for c in coll if c["type"] in ("installed", "removed", "downgraded") or c.get("major")]
         if loud:
             impacts.append({"kind": "collateral", "collateral": loud})
-            questions.append("Effets collatéraux annoncés par l'auditeur : " + "; ".join(collateral_text(c) for c in loud) + ".")
+            questions.append("Collateral effects announced by the auditor: " + "; ".join(collateral_text(c) for c in loud) + ".")
         quiet = [c for c in coll if c not in loud]
         if quiet:
-            d["reasons"].append("collatéral prévu et annoncé par l'auditeur, sans saut majeur ni patch, appliqué : " + "; ".join(collateral_text(c) for c in quiet))
+            d["reasons"].append("collateral planned and announced by the auditor, without major jump or patch, applied: " + "; ".join(collateral_text(c) for c in quiet))
     # c. major jump (of the package or of a blocking parent) with direct usage
-    majeur = action.get("jump") == "majeur" or any(x.get("jump") == "majeur" for x in ups)
-    if majeur:
+    major = action.get("jump") == "major" or any(x.get("jump") == "major" for x in ups)
+    if major:
         if u["hit_count"] > 0 or u["config_objects"]:
             impacts.append({"kind": "major-with-usage", "usage": u})
-            questions.append(f"Saut majeur {pkg} {_inst(action)} -> {action['target']}" + (f" (avec {', '.join(parents)})" if parents else "")
-                             + f" : {u['hit_count']} usage(s) direct(s) dans le code custom "
-                             f"({', '.join(u['files'][:6]) or 'config seulement'}"
-                             + (f" ; config : {', '.join(u['config_objects'][:4])}" if u["config_objects"] else "") + ").")
+            questions.append(f"Major jump {pkg} {_inst(action)} -> {action['target']}" + (f" (with {', '.join(parents)})" if parents else "")
+                             + f": {u['hit_count']} direct usage(s) in custom code "
+                             f"({', '.join(u['files'][:6]) or 'config only'}"
+                             + (f"; config: {', '.join(u['config_objects'][:4])}" if u["config_objects"] else "") + ").")
         else:
             d["proof"] = {"kind": "major-without-usage", "usage": u,
-                          "text": "saut majeur sans usage direct dans le code custom (aucune occurrence du namespace/module"
-                                  + (f" de {pkg} ni de {', '.join(parents)}" if parents else "")
-                                  + " dans les chemins analysés) et sans patch local : appliqué sans demander"}
+                          "text": "major jump without direct usage in custom code (no occurrence of the namespace/module"
+                                  + (f" of {pkg} or of {', '.join(parents)}" if parents else "")
+                                  + " in the analysed paths) and without local patch: applied without asking"}
     if questions:
         d["impact"] = impacts[0] if len(impacts) == 1 else {"kind": "multiple", "items": impacts}
-        d["question"] = " ".join(questions) + f" Appliquer quand même ? Réponse : --approve {pkg}"
+        d["question"] = " ".join(questions) + f" Apply anyway? Answer: --approve {pkg}"
         if pkg not in approved:
             d["decision"] = "awaiting-user"
-            d["reasons"].append("impact détecté (" + ", ".join(i["kind"] for i in impacts) + ") : accord demandé")
+            d["reasons"].append("impact detected (" + ", ".join(i["kind"] for i in impacts) + "): approval requested")
             return d
         d["answered_question"], d["question"] = d["question"], None
-        d["reasons"].append("impact (" + ", ".join(i["kind"] for i in impacts) + ") approuvé par l'utilisateur")
+        d["reasons"].append("impact (" + ", ".join(i["kind"] for i in impacts) + ") approved by the user")
     if d.get("proof"):
         d["reasons"].append(d["proof"]["text"])
     d["reasons"].append(f"{pkg} {_inst(action)} -> {action['target']} ({action.get('jump')})")
@@ -403,7 +457,7 @@ def select(report, grid, levels, force=(), all_flag=False, approved=(), usage_fn
 # Ticket and merge request text
 # ---------------------------------------------------------------------------------------------------------------
 def ticket_title(action):
-    return f"Mise à jour sécurité : {action['package']} {_inst(action)} → {action['target']}"
+    return f"Security update: {action['package']} {_inst(action)} -> {action['target']}"
 
 
 def _bullets(items):
@@ -412,33 +466,33 @@ def _bullets(items):
 
 def description_lines(action, decision, report):
     v = action["verdict"]
-    lines = [f"Verdict de l'auditeur : {decision['label']} ({decision['level']})"
-             + (" [provisoire]" if v.get("provisional") else ""), "", "Avis de sécurité :"]
+    lines = [f"Auditor verdict: {decision['label']} ({decision['level']})"
+             + (" [provisional]" if v.get("provisional") else ""), "", "Security advisories:"]
     for a in action.get("advisories", []):
         cve = f" ({a['cve']})" if a.get("cve") else ""
-        lines.append(f"- {a['id']}{cve} : {a['title']} [{a.get('severity')}] {a.get('link') or ''}".rstrip())
-    lines += ["", "Raisons du verdict :"]
+        lines.append(f"- {a['id']}{cve}: {a['title']} [{a.get('severity')}] {a.get('link') or ''}".rstrip())
+    lines += ["", "Verdict reasons:"]
     lines += _bullets([r if isinstance(r, str) else r.get("text", json.dumps(r, ensure_ascii=False)) for r in v.get("reasons", [])][:12])
     proofs = v.get("evidence") or []
     if proofs:
-        lines += ["", "Preuves de l'auditeur :"]
-        lines += _bullets([(f"{p.get('kind', '')} : {p.get('detail', '')}" if isinstance(p, dict) else str(p)) for p in proofs][:12])
-    lines += ["", f"Branches concernées : {', '.join(action.get('branches') or [])}"
-              + (" (présent seulement sur la branche courante : à corriger avant merge)" if action.get("before_merge") else ""),
-              f"Commande : {decision.get('command')}"]
+        lines += ["", "Auditor evidence:"]
+        lines += _bullets([(f"{p.get('kind', '')}: {p.get('detail', '')}" if isinstance(p, dict) else str(p)) for p in proofs][:12])
+    lines += ["", f"Branches concerned: {', '.join(action.get('branches') or [])}"
+              + (" (present only on the current branch: to fix before merge)" if action.get("before_merge") else ""),
+              f"Command: {decision.get('command')}"]
     if decision.get("with"):
-        lines += ["", "Versions épinglées (contrainte temporaire --with, composer.json intact) : "
+        lines += ["", "Pinned versions (temporary --with constraint, composer.json untouched): "
                   + ", ".join(f"{k} {v}" for k, v in sorted(decision["with"].items()))]
     if decision.get("collateral"):
-        lines += ["", "Effets collatéraux annoncés par l'auditeur :"] + _bullets([collateral_text(c) for c in decision["collateral"]])
+        lines += ["", "Collateral effects announced by the auditor:"] + _bullets([collateral_text(c) for c in decision["collateral"]])
     if decision.get("widen"):
-        lines += ["", "Élargissement de contrainte dans composer.json : " + ", ".join(f"{k} -> {v}" for k, v in sorted(decision["widen"].items()))
-                  + (" (approuvé par l'utilisateur)" if decision.get("answered_question") else "")]
+        lines += ["", "Constraint widening in composer.json: " + ", ".join(f"{k} -> {v}" for k, v in sorted(decision["widen"].items()))
+                  + (" (approved by the user)" if decision.get("answered_question") else "")]
     if decision.get("proof"):
-        lines += ["", "Saut majeur sans impact : " + decision["proof"]["text"]]
+        lines += ["", "Major jump without impact: " + decision["proof"]["text"]]
     if decision.get("bypass"):
-        lines += ["", "CONTOURNEMENT : " + decision["bypass"]["text"]]
-    lines += ["", "Rapport d'audit : " + (report.get("generated_at") or "?") + " ; lock " + (report_lock_hash(report)[0] or "?")[:12]]
+        lines += ["", "BYPASS: " + decision["bypass"]["text"]]
+    lines += ["", "Audit report: " + (report.get("generated_at") or "?") + "; lock " + (report_lock_hash(report)[0] or "?")[:12]]
     return lines
 
 
@@ -478,9 +532,9 @@ def commit_message(fmt, key, action):
 
 def mr_text(action, decision, key, result=None):
     title = commit_message("[{key}] {type}:{message}", key, action)
-    body = [f"Ticket : {key}", ""] + description_lines(action, decision, {"generated_at": None, "branches": {}})[:-2]
+    body = [f"Ticket: {key}", ""] + description_lines(action, decision, {"generated_at": None, "branches": {}})[:-2]
     if result:
-        body += ["", "Résultat de l'application :"] + _bullets(result)
+        body += ["", "Application result:"] + _bullets(result)
     return title, "\n".join(body) + "\n"
 
 
@@ -548,11 +602,19 @@ def cmd_check(a):
     grid = sa.load_grid(cfg["grid_file"] or None)
     rp = Path(a.report)
     if not rp.exists():
-        print(f"NO-REPORT: {rp} absent : lancer /drupal-factory:module-security-audit d'abord", file=sys.stderr)
+        print(f"NO-REPORT: {rp} missing: run /drupal-factory:module-security-audit first", file=sys.stderr)
         return EXIT_NO_REPORT
     report = load_report(rp)
+    note, warn = sa.ensure_git_ignored(cfg["repo"], Path(a.out).resolve().parent.parent)
+    for m in (note, warn):
+        if m:
+            print(("WARN: " if m is warn else "note: ") + m, file=sys.stderr)
+    old = legacy_report(report)
+    if old:
+        print(f"freshness: stale: {old}")
+        return EXIT_STALE
     state, msg = freshness(report, Path(cfg["repo"]) / "composer.lock")
-    print(f"freshness: {state} : {msg}")
+    print(f"freshness: {state}: {msg}")
     if state != "fresh":
         return EXIT_STALE
     try:
@@ -565,7 +627,7 @@ def cmd_check(a):
     plan.update(generated_at=now_iso(), levels=levels, report_generated_at=report.get("generated_at"), force=a.force, all=a.all,
                 approved=a.approve, interactive=not a.non_interactive)
     if plan["unknown_packages"]:
-        print("ERROR: paquet(s) absent(s) du rapport : " + ", ".join(plan["unknown_packages"]), file=sys.stderr)
+        print("ERROR: package(s) missing from the report: " + ", ".join(plan["unknown_packages"]), file=sys.stderr)
         return 2
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(plan, indent=2, ensure_ascii=False) + "\n")
@@ -583,7 +645,7 @@ def cmd_usage(a):
     report = load_report(a.report)
     act = find_action(report, a.package)
     if not act:
-        print(f"ERROR: {a.package} absent du rapport", file=sys.stderr)
+        print(f"ERROR: {a.package} missing from the report", file=sys.stderr)
         return 2
     print(json.dumps(fresh_usage_fn(cfg)(act), indent=2, ensure_ascii=False))
     return 0
@@ -597,11 +659,11 @@ def cmd_ticket(a):
     act = find_action(report, a.package)
     dec = next((d for d in plan["decisions"] if d["package"] == a.package), None)
     if not act or not dec:
-        print(f"ERROR: {a.package} absent du rapport ou du plan", file=sys.stderr)
+        print(f"ERROR: {a.package} missing from the report or the plan", file=sys.stderr)
         return 2
     epic = cfg.get("security_epic")
     if not epic:
-        print("ERROR: SECURITY_EPIC absent du profil : demander l'epic de sécurité à l'utilisateur (le ticket est toujours créé dans un epic)", file=sys.stderr)
+        print("ERROR: SECURITY_EPIC missing from the profile: ask the user for the security epic (a ticket is always created in an epic)", file=sys.stderr)
         return 6
     project_key = os.environ.get("JIRA_PROJECT_KEY") or epic.rsplit("-", 1)[0]
     labels = [x for x in (os.environ.get("SECURITY_TICKET_LABELS", "security")).replace(",", " ").split() if x]
@@ -609,7 +671,7 @@ def cmd_ticket(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "jira-payload.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-    key = a.key or "(clé attribuée par Jira)"
+    key = a.key or "(key assigned by Jira)"
     title, body = mr_text(act, dec, key)
     (out / "mr-title.txt").write_text(title + "\n")
     (out / "mr-description.md").write_text(body)
@@ -621,7 +683,7 @@ def cmd_reaudit(a):
     report = load_report(a.report)
     act = find_action(report, a.package)
     if not act:
-        print(f"ERROR: {a.package} absent du rapport", file=sys.stderr)
+        print(f"ERROR: {a.package} missing from the report", file=sys.stderr)
         return 2
     res = reaudit(a.repo, a.package, [x["id"] for x in act["advisories"]])
     print(json.dumps(res, ensure_ascii=False))
@@ -638,7 +700,7 @@ def cmd_collateral(a):
     plan = json.loads(Path(a.plan).read_text())
     dec = next((d for d in plan["decisions"] if d["package"] == a.package), None)
     if not dec:
-        print(f"ERROR: {a.package} absent du plan", file=sys.stderr)
+        print(f"ERROR: {a.package} missing from the plan", file=sys.stderr)
         return 2
     changed = changed_packages(Path(a.before).read_text(), Path(a.after).read_text())
     own = {a.package} | set((dec.get("composite") or {}).get("parents") or [])
@@ -663,9 +725,9 @@ def cmd_phpunit_scope(a):
     plan = json.loads(Path(a.plan).read_text())
     dec = next((d for d in plan["decisions"] if d["package"] == a.package), None)
     if not dec:
-        print(f"ERROR: {a.package} absent du plan", file=sys.stderr)
+        print(f"ERROR: {a.package} missing from the plan", file=sys.stderr)
         return 2
-    print(json.dumps(phpunit_scope(dec, a.custom_dir), ensure_ascii=False))
+    print(json.dumps(phpunit_scope(dec, a.custom_dir, a.repo), ensure_ascii=False))
     return 0
 
 
@@ -679,39 +741,39 @@ def cmd_report(a):
     waiting = [d for d in plan["decisions"] if d["decision"] == "awaiting-user"]
     bypass = [d for d in plan["decisions"] if d.get("bypass")]
     dry = any(r.get("dry_run") for r in results)
-    not_run = sorted({f"{r['package']} : {st['step']} : {st['detail']}" for r in results for st in r.get("steps", []) if st["status"] == "non-exécuté"})
+    not_run = sorted({f"{r['package']}: {st['step']}: {st['detail']}" for r in results for st in r.get("steps", []) if st["status"] in ("not-run", "interrupted") or str(st["detail"]).startswith("interrupted (timeout)")})
     branches = sorted({r["branch"] for r in applied})
     L = [f"# Test report security-apply", "",
-         f"> {len(applied)} action(s) appliquée(s) sur {len(plan['decisions'])} · {len(bypass)} contournement(s) · {len(waiting)} en attente de l'utilisateur · "
-         f"{len(not_run)} point(s) non vérifié(s)" + (" · MODE DRY-RUN : aucun appel Jira/GitLab, aucun push" if dry else ""), "",
+         f"> {len(applied)} action(s) applied out of {len(plan['decisions'])} · {len(bypass)} bypass(es) · {len(waiting)} awaiting the user · "
+         f"{len(not_run)} unverified point(s)" + (" · DRY-RUN MODE: no Jira/GitLab call, no push" if dry else ""), "",
          "## 1. Before you test", "",
-         f"- **Branch:** {', '.join('`'+b+'`' for b in branches) or 'none'}; **merge request:** " + ("prévue, non ouverte (dry-run)" if dry else "à l'ouverture, un seul push final"),
+         f"- **Branch:** {', '.join('`'+b+'`' for b in branches) or 'none'}; **merge request:** " + ("planned, not opened (dry-run)" if dry else "opened at the end, one final push"),
          "- **Merge and deploy order:** one merge request per batch; no merge done by the applicator",
          "- **Environment:** `composer install`, `drush updb -y`, `drush cim -y`, `drush cr`",
-         f"- **Rapport d'audit:** généré {plan.get('report_generated_at')}; niveaux appliqués {', '.join(plan['levels'])}", "",
+         f"- **Audit report:** generated {plan.get('report_generated_at')}; levels applied {', '.join(plan['levels'])}", "",
          "## 2. Checks to run", ""]
     for r in applied:
         d = r["decision"]
         L += [f"### {r['ticket']} — {r['package']} {_inst(d)} → {d['target']}", "",
-              f"- [ ] `composer audit` ne liste plus les avis de `{r['package']}`", "  - Expected: aucun avis pour ce paquet", "  - Source: ré-audit de l'applicateur",
-              "- [ ] Page d'accueil et une route du module/paquet répondent", "  - Expected: 2xx",
-              "  - Source: " + ("smoke test de l'applicateur" if any(s["step"] == "smoke" and s["status"] == "ok" for s in r["steps"]) else "not run: smoke non exécuté"), ""]
+              f"- [ ] `composer audit` no longer lists the advisories of `{r['package']}`", "  - Expected: no advisory for this package", "  - Source: applicator re-audit",
+              "- [ ] Home page and a route of the module/package respond", "  - Expected: 2xx",
+              "  - Source: " + ("applicator smoke test" if any(s["step"] == "smoke" and s["status"] == "ok" for s in r["steps"]) else "not run: smoke test not run"), ""]
     L += ["## 3. Decisions to confirm", "", "| Ref | Point | Choice made | Alternative | Risk | How to reverse |", "|-----|-------|-------------|-------------|------|----------------|"]
     n = 0
     for d in plan["decisions"]:
         if d.get("bypass") and by_pkg.get(d["package"], {}).get("status") == "applied":
             n += 1
-            L.append(f"| D{n} | {d['package']} : {d['bypass']['text']} | appliqué | attendre le niveau voulu | Medium | `git revert` du commit de la branche |")
+            L.append(f"| D{n} | {d['package']}: {d['bypass']['text']} | applied | wait for the wanted level | Medium | `git revert` of the branch commit |")
         if d.get("proof") and by_pkg.get(d["package"], {}).get("status") == "applied":
             n += 1
-            L.append(f"| D{n} | {d['package']} saut majeur | appliqué sans demander : {d['proof']['text']} | demander | Low | `git revert` |")
+            L.append(f"| D{n} | {d['package']} major jump | applied without asking: {d['proof']['text']} | ask | Low | `git revert` |")
     if n == 0:
-        L.append("| - | aucune décision | | | | |")
+        L.append("| - | no decision | | | | |")
     L += ["", "## 4. Not verified", ""]
-    L += [f"- {x}" for x in not_run] or ["- (rien d'omis par l'applicateur)"]
-    L += [f"- {d['package']} : en attente de l'utilisateur : {d['question']}" for d in waiting]
+    L += [f"- {x}" for x in not_run] or ["- (nothing omitted by the applicator)"]
+    L += [f"- {d['package']}: awaiting the user: {d['question']}" for d in waiting]
     L += ["", "## 5. Blocked or failed tickets", ""]
-    L += [f"- {r['ticket']} {r['package']} : {r['status']} : {r['summary']}" for r in bad] or ["- none"]
+    L += [f"- {r['ticket']} {r['package']}: {r['status']}: {r['summary']}" for r in bad] or ["- none"]
     L += [f"- {d['package']} ({d['decision']}) : {d['reasons'][-1] if d['reasons'] else ''}" for d in plan["decisions"] if d["decision"] == "blocked" and d["package"] not in by_pkg]
     L += [""]
     out = Path(a.out)
@@ -721,11 +783,11 @@ def cmd_report(a):
     mr_dir = Path(a.dry_run_dir).parent
     title = (f"[{applied[0]['ticket']}] fix:security updates ({len(applied)} package(s))" if len(applied) > 1 else
              (f"[{applied[0]['ticket']}] fix:update {applied[0]['package']} to {applied[0]['decision']['target']} (security)" if applied else "Security updates"))
-    body = ["Mises à jour de sécurité appliquées par /drupal-factory:module-security-apply", ""]
+    body = ["Security updates applied by /drupal-factory:module-security-apply", ""]
     for r in applied:
-        body.append(f"- {r['ticket']} : {r['package']} {_inst(r['decision'])} -> {r['decision']['target']} : ré-audit ok" +
-                    (f" ; CONTOURNEMENT : {r['decision']['bypass']['text']}" if r["decision"].get("bypass") else ""))
-    body += ["", "Étapes non exécutées : " + (" | ".join(not_run) or "aucune"), "", "Rapport de test : " + str(out)]
+        body.append(f"- {r['ticket']}: {r['package']} {_inst(r['decision'])} -> {r['decision']['target']}: re-audit ok" +
+                    (f"; BYPASS: {r['decision']['bypass']['text']}" if r["decision"].get("bypass") else ""))
+    body += ["", "Steps not run: " + (" | ".join(not_run) or "none"), "", "Test report: " + str(out)]
     (mr_dir / "mr-title.txt").write_text(title + "\n")
     (mr_dir / "mr-description.md").write_text("\n".join(body) + "\n")
     print(str(out))
@@ -780,6 +842,7 @@ def main(argv=None):
     ps = sub.add_parser("phpunit-scope")
     ps.add_argument("--plan", required=True)
     ps.add_argument("--custom-dir", required=True)
+    ps.add_argument("--repo", default=".")
     ps.add_argument("package")
     ps.set_defaults(fn=cmd_phpunit_scope)
     rp = sub.add_parser("report")

@@ -16,7 +16,8 @@
 # Environment (profile or shell): SECURITY_APPLY_LEVELS (maintenant,demain), SECURITY_EPIC, SECURITY_ISSUE_TYPE (Task), SECURITY_TICKET_LABELS (security),
 #   SECURITY_SMOKE_PATHS, COMMIT_MESSAGE_FORMAT ("[{key}] {type}:{message}"), JIRA_STATUS_BLOCKED (Blocked), APPLY_COMPOSER_FLAGS (extra flags of
 #   composer, e.g. "--ignore-platform-reqs --no-scripts --no-install" when the local PHP differs), APPLY_SKIP_DRUSH=1, APPLY_SKIP_PHPUNIT=1,
-#   APPLY_SKIP_SMOKE=1 (each skipped step is reported "non exécuté", never "ok"), APPLY_PHPUNIT_CMD, APPLY_RUN_ID.
+#   APPLY_SKIP_SMOKE=1 (each skipped step is reported "non exécuté", never "ok"), APPLY_RUN_ID,
+#   APPLY_PHPUNIT_CMD (replaces the default test scope: the custom modules that use the package, else the WHOLE custom suite; never `--changed`, which maps a lock-only change to no module).
 # Never writes a secret. Never merges. Only composer.json and composer.lock are ever staged.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -125,7 +126,7 @@ case "$cmd" in
       step branch ok "branche courante conservée ($branch, lot)"
     fi
     emit implementing "$pkg : composer update ciblé" --ticket "$key" --branch "$branch"
-    cp composer.lock "$APPLY_DIR/logs/$slug.lock.before"
+    cp composer.lock "$APPLY_DIR/logs/$slug.lock.before"; cp composer.json "$APPLY_DIR/logs/$slug.json.before"
     target="$(jq -r .target <<<"$dec")"; ccmd="$(jq -r .command <<<"$dec")"
     wd=""; case "$ccmd" in *--with-dependencies*) wd="--with-dependencies" ;; esac
     fail() { # fail <step> <reason>: rollback, blocked, result, exit 7
@@ -160,18 +161,31 @@ case "$cmd" in
     elif [ -n "$wd" ]; then step with-dependencies ok "--with-dependencies parce que l'audit a vu des mises à jour collatérales obligatoires (voir le rapport)"; fi
     # shellcheck disable=SC2086
     upkgs="$(jq -r '(.composite.parents // []) + [.package] | join(" ")' <<<"$dec")"
-    withs=(); while IFS= read -r w; do [ -n "$w" ] && withs+=(--with "$w"); done < <(jq -r '(.composite.with // {}) | to_entries[] | .key + ":" + .value' <<<"$dec")
-    [ "${#withs[@]}" = 0 ] || step with-constraint ok "contrainte temporaire (composer.json intact) : ${withs[*]}"
+    # approved widening of composer.json (`composer require ... -W` of the auditor): requirement edited WITHOUT resolving, the pinned update below resolves
+    widen=(); while IFS= read -r w; do [ -n "$w" ] && widen+=("$w"); done < <(jq -r '(.widen // {}) | to_entries[] | .key + ":" + .value' <<<"$dec")
+    if [ "${#widen[@]}" -gt 0 ]; then
+      factory_runtime composer require --no-update --no-interaction "${widen[@]}" >"$APPLY_DIR/logs/$slug.widen.log" 2>&1 \
+        || fail composer-update "élargissement de contrainte refusé par composer (${widen[*]}) : voir logs/$slug.widen.log"
+      step widen ok "contrainte(s) de composer.json élargie(s), accord de l'utilisateur : ${widen[*]}"
+    fi
+    # lowest announced versions, not the latest allowed by the constraints (composer.json untouched by this)
+    withs=(); while IFS= read -r w; do [ -n "$w" ] && withs+=(--with "$w"); done < <(jq -r '(.with // .composite.with // {}) | to_entries[] | .key + ":" + .value' <<<"$dec")
+    [ "${#withs[@]}" = 0 ] || step with-constraint ok "versions épinglées sur les plus basses annoncées (composer.json intact) : ${withs[*]}"
     if ! factory_runtime composer update $upkgs $wd "${withs[@]}" --no-interaction ${APPLY_COMPOSER_FLAGS:-} >"$APPLY_DIR/logs/$slug.composer.log" 2>&1; then
       fail composer-update "composer update $pkg a échoué (voir logs/$slug.composer.log) : $(grep -m1 -iE 'problem|error|conflict|requires' "$APPLY_DIR/logs/$slug.composer.log" | head -c 200)"
     fi
     # --- b. local patches and constraints must be untouched ---------------------------------------------------------
-    git diff --quiet -- composer.json || fail patches "composer.json a été modifié par la mise à jour : stop, rien n'est contourné"
+    jres="$("${PY[@]}" jsondiff --plan "$PLAN" "$APPLY_DIR/logs/$slug.json.before" composer.json "$pkg")" \
+      || fail patches "composer.json a été modifié au-delà de l'accord ($(jq -rc '.unexpected | join(", ")' <<<"$jres")) : stop, rien n'est contourné"
     changed="$("${PY[@]}" changed "$APPLY_DIR/logs/$slug.lock.before" composer.lock)"
     got="$(jq -r --arg p "$pkg" '.[] | select(.package == $p) | .to' <<<"$changed")"
     [ -n "$got" ] || fail composer-update "$pkg n'a pas changé de version dans composer.lock"
+    [ "$(printf '%s\n%s\n' "${got#v}" "${target#v}" | sort -V | head -1)" = "${target#v}" ] \
+      || fail composer-update "$pkg résolu en ${got#v}, en dessous de la cible de l'auditeur $target"
     others="$(jq -r --arg p "$pkg" '[.[] | select(.package != $p) | .package + " " + (.from // "-") + "->" + (.to // "-")] | join(", ")' <<<"$changed")"
-    if [ -n "$others" ] && [ -z "$wd" ]; then fail composer-update "mises à jour collatérales non prévues par l'audit : $others"; fi
+    # collateral: what the auditor announced is applied; any difference found now (unannounced package, added/removed, other version) = stop and rollback
+    cres="$("${PY[@]}" collateral --plan "$PLAN" "$APPLY_DIR/logs/$slug.lock.before" composer.lock "$pkg")" \
+      || fail composer-update "collatéral non annoncé par l'auditeur (différence constatée à l'exécution) : $(jq -rc '.unexpected | map(.package + " " + .type + " " + (.from // "-") + "->" + (.to // "-") + (if .announced then " (annoncé : " + (.announced | join(", ")) + ")" else "" end)) | join(", ")' <<<"$cres")"
     step composer-update ok "$pkg -> ${got#v} (cible auditeur $target)${others:+ ; collatéral : $others}"
     patch_dir="${SECURITY_PATCHES_DIR:-patches}"
     git diff --quiet -- "$patch_dir" 2>/dev/null || fail patches "le dossier $patch_dir a changé"
@@ -193,8 +207,12 @@ case "$cmd" in
     if [ "${APPLY_SKIP_PHPUNIT:-0}" = 1 ]; then step phpunit "non-exécuté" "APPLY_SKIP_PHPUNIT=1 ou environnement de test indisponible"
     else
       emit reviewing "$pkg : phpunit" --ticket "$key" --branch "$branch"
-      mods="$(jq -r --arg d "$CUSTOM_MODULES_DIR/" '[.impact.usage.files[]?, .proof.usage.files[]?] | map(select(startswith($d)) | ltrimstr($d) | split("/")[0]) | unique | join(" ")' <<<"$dec")"
-      pcmd="${APPLY_PHPUNIT_CMD:-bash $HERE/phpunit-all-custom.sh ${mods:---changed}}"
+      # only composer.lock changes: --changed would map it to no module. Default: the custom modules using the package; none -> the whole custom suite.
+      scope="$("${PY[@]}" phpunit-scope --plan "$PLAN" --custom-dir "$CUSTOM_MODULES_DIR" "$pkg")" || fail phpunit "périmètre des tests introuvable dans le plan"
+      mods="$(jq -r '.modules | join(" ")' <<<"$scope")"
+      pcmd="bash $HERE/phpunit-all-custom.sh${mods:+ $mods}"
+      if [ -n "${APPLY_PHPUNIT_CMD:-}" ]; then pcmd="$APPLY_PHPUNIT_CMD"; step phpunit-scope ok "APPLY_PHPUNIT_CMD remplace le périmètre par défaut"
+      else step phpunit-scope ok "$(jq -r .why <<<"$scope")"; fi
       if out="$(bash -c "$pcmd" 2>&1)"; then step phpunit ok "$pcmd : $(printf '%s' "$out" | tail -3 | tr '\n' ' ' | head -c 300)"
       else fail phpunit "tests en échec ($pcmd) : $(printf '%s' "$out" | tail -5 | tr '\n' ' ' | head -c 400)"; fi
     fi

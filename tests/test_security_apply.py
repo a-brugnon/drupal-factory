@@ -126,9 +126,12 @@ class HardStopsAndImpact(unittest.TestCase):
         a = self.mailer()
         a["unblock_with"] = [{"package": "drupal/smtp", "version": "1.5.0"}]
         x = sel(report(a), force=["p/mailer"])["p/mailer"]
-        self.assertEqual(x["composite"]["with"], {"drupal/smtp": "~1.5.0"})
-        a["unblock_with"] = [{"package": "drupal/smtp", "constraint": "^1.5"}]
-        self.assertEqual(sel(report(a), force=["p/mailer"])["p/mailer"]["composite"]["with"], {"drupal/smtp": "^1.5"})
+        # the parent AND the vulnerable package are pinned on their lowest announced version (never the latest allowed)
+        self.assertEqual(x["composite"]["with"], {"drupal/smtp": "~1.5.0", "p/mailer": "~7.4.0"})
+        a["unblock_with"] = [{"package": "drupal/smtp", "constraint": "^1.5"}]  # no version: the constraint is the only information
+        self.assertEqual(sel(report(a), force=["p/mailer"])["p/mailer"]["composite"]["with"]["drupal/smtp"], "^1.5")
+        a["unblock_with"] = [{"package": "drupal/smtp", "version": "1.5.0", "constraint": "^1.5"}]  # both: the version wins over the constraint
+        self.assertEqual(sel(report(a), force=["p/mailer"])["p/mailer"]["composite"]["with"]["drupal/smtp"], "~1.5.0")
 
     def test_composite_falls_back_to_blocked_by_when_the_auditor_fields_are_absent(self):
         x = sel(report(self.mailer()), force=["p/mailer"])["p/mailer"]
@@ -383,3 +386,188 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FIX = HERE / "fixtures" / "security-apply"
+
+
+def real(name):
+    return json.loads((FIX / name).read_text())
+
+
+class RealAuditorSchema(unittest.TestCase):
+    """Actions copied from a real report.json of the auditor (tests/fixtures/security-apply/)."""
+
+    def test_real_composite_action_is_consumed_exactly(self):
+        a = real("action-phpmailer__phpmailer.json")
+        self.assertTrue(a["composite"] and a["packages"] == ["drupal/smtp", "phpmailer/phpmailer"])
+        d = sel(report(a), force=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual(d["decision"], "apply")
+        self.assertEqual(d["composite"]["parents"], ["drupal/smtp"])
+        self.assertTrue(d["composite"]["validated_by_dry_run"])
+        self.assertEqual(d["composite"]["unblock_with"][0]["version"], "1.5.0")
+        self.assertEqual(d["composite"]["unblock_with"][0]["branches"], ["prod", "current"])
+        # lowest compatible version of the parent (1.5.0, not the 1.6.0 composer would choose) and lowest fix of the package
+        self.assertEqual(d["with"], {"drupal/smtp": "~1.5.0", "phpmailer/phpmailer": "~7.4.0"})
+        self.assertEqual(d["command"], a["command"])
+        self.assertIn("--with drupal/smtp:~1.5.0", d["command"])
+        self.assertNotIn("widen", d)
+        self.assertEqual(d["proof"]["kind"], "major-without-usage")
+        # six announced upgrades, none major: applied without asking
+        self.assertEqual(len(d["collateral"]), 6)
+        self.assertTrue(all(c["type"] == "upgraded" and not c["major"] for c in d["collateral"]))
+
+    def test_real_action_of_an_older_report_without_pins_gets_them_derived(self):
+        a = real("action-phpmailer__phpmailer.before-pins.json")
+        self.assertNotIn("pins", a)
+        d = sel(report(a), force=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual(d["decision"], "apply")
+        self.assertEqual(d["with"], {"drupal/smtp": "~1.5.0", "phpmailer/phpmailer": "~7.4.0"})  # version first, not ^1.5
+        self.assertNotIn("collateral", d)  # the older auditor did not announce the upgrades of the whole: the run-time check will see them
+
+    def test_unresolved_blockers_or_a_failed_whole_simulation_block(self):
+        a = real("action-phpmailer__phpmailer.json")
+        a["unresolved_blockers"] = [{"by": "x/y", "version": "1.0", "constraint": "^6", "reason": "aucune version compatible"}]
+        d = sel(report(a), force=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual((d["decision"], d["impact"]["kind"]), ("blocked", "fix-blocked"))
+        self.assertIn("aucune version compatible", d["reasons"][-1])
+        b = real("action-phpmailer__phpmailer.json")
+        b["unblock_with"][0]["validated_by_dry_run"] = False
+        d = sel(report(b), force=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual(d["decision"], "blocked")
+        self.assertIn("pas concluante", d["reasons"][-1])
+
+    def test_widening_command_is_an_impact_never_applied_without_approval(self):
+        a = real("action-phpmailer__phpmailer.json")
+        a["command"] = ("composer require drupal/smtp:^1.5 -W && composer update drupal/smtp phpmailer/phpmailer --with-dependencies"
+                        "  (composer.json doit être élargi pour : drupal/smtp)")
+        a["unblock_with"][0]["root_allows"] = False
+        d = sel(report(a), force=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual(d["decision"], "awaiting-user")
+        self.assertEqual(d["impact"]["kind"], "constraint-widening")
+        self.assertEqual(d["widen"], {"drupal/smtp": "^1.5"})
+        self.assertIn("--approve phpmailer/phpmailer", d["question"])
+        ok = sel(report(a), force=["phpmailer/phpmailer"], approved=["phpmailer/phpmailer"])["phpmailer/phpmailer"]
+        self.assertEqual((ok["decision"], ok["widen"]), ("apply", {"drupal/smtp": "^1.5"}))
+        # the ticket says it
+        self.assertIn("Élargissement de contrainte", "\n".join(ap.description_lines(a, ok, report(a))))
+
+    def test_json_changes_only_the_approved_widening_may_change_composer_json(self):
+        before = json.dumps({"require": {"drupal/smtp": "^1.4", "a/b": "^1"}, "extra": {"patches": {}}})
+        after = json.dumps({"require": {"drupal/smtp": "^1.5", "a/b": "^1"}, "extra": {"patches": {}}})
+        self.assertEqual(ap.json_changes(before, after), ["require:drupal/smtp"])
+        self.assertEqual(ap.json_changes(before, json.dumps({"require": {"drupal/smtp": "^1.4", "a/b": "^1"}, "extra": {"patches": {"x": 1}}})), ["extra"])
+
+
+class Collateral(unittest.TestCase):
+    """jwt-library 4.2.6 -> 4.2.10: composer resolved 4.3.1 and ADDED web-token/jwt-rsa15 and jwt-unsecured."""
+
+    def jwt(self, collateral):
+        a = real("action-web-token__jwt-library.json")
+        a["collateral"] = collateral
+        return a
+
+    ADDED = [{"package": "web-token/jwt-rsa15", "type": "installed", "from": None, "to": "4.3.1", "jump": None, "major": False, "branches": ["prod", "current"]},
+             {"package": "web-token/jwt-unsecured", "type": "installed", "from": None, "to": "4.3.1", "jump": None, "major": False, "branches": ["prod", "current"]}]
+
+    def test_real_jwt_action_is_pinned_on_the_lowest_fix_without_collateral(self):
+        a = real("action-web-token__jwt-library.json")
+        self.assertEqual(a["pins"], {"web-token/jwt-library": "~4.2.10"})
+        self.assertEqual(a["collateral"], [])
+        d = sel(report(a), force=["web-token/jwt-library"])["web-token/jwt-library"]
+        self.assertEqual((d["decision"], d["with"]), ("apply", {"web-token/jwt-library": "~4.2.10"}))
+
+    def test_announced_added_packages_ask_for_agreement(self):
+        a = self.jwt(self.ADDED)
+        d = sel(report(a), force=["web-token/jwt-library"])["web-token/jwt-library"]
+        self.assertEqual((d["decision"], d["impact"]["kind"]), ("awaiting-user", "collateral"))
+        self.assertIn("web-token/jwt-rsa15 ajouté (4.3.1)", d["question"])
+        ok = sel(report(a), force=["web-token/jwt-library"], approved=["web-token/jwt-library"])["web-token/jwt-library"]
+        self.assertEqual(ok["decision"], "apply")
+        self.assertIn("web-token/jwt-unsecured", "\n".join(ap.description_lines(a, ok, report(a))))
+
+    def test_announced_major_or_removal_asks_and_a_minor_upgrade_is_applied(self):
+        up = {"package": "x/dep", "type": "upgraded", "from": "1.2.0", "to": "1.3.0", "jump": "mineur", "major": False}
+        d = sel(report(self.jwt([up])), force=["web-token/jwt-library"])["web-token/jwt-library"]
+        self.assertEqual(d["decision"], "apply")
+        self.assertTrue(any("x/dep" in r and "appliqué" in r for r in d["reasons"]))
+        major = dict(up, to="2.0.0", jump="majeur", major=True)
+        self.assertEqual(sel(report(self.jwt([major])), force=["web-token/jwt-library"])["web-token/jwt-library"]["decision"], "awaiting-user")
+        gone = {"package": "x/old", "type": "removed", "from": "1.0.0", "to": None, "jump": None, "major": False}
+        self.assertEqual(sel(report(self.jwt([gone])), force=["web-token/jwt-library"])["web-token/jwt-library"]["decision"], "awaiting-user")
+
+    def test_collateral_with_a_local_patch_is_a_stop(self):
+        a = self.jwt([{"package": "x/dep", "type": "upgraded", "from": "1.2.0", "to": "1.3.0", "jump": "mineur", "major": False}])
+        a["triage"]["collateral_patches"] = {"x/dep": [{"path": "patches/x.patch", "source": "composer.json"}]}
+        self.assertEqual(sel(report(a), force=["web-token/jwt-library"])["web-token/jwt-library"]["decision"], "blocked")
+
+    def test_older_report_collateral_updates_are_read_as_upgrades(self):
+        a = action("v/lib", "demain")
+        a["per_branch"]["prod"]["collateral_updates"] = [{"package": "x/dep", "from": "1.2.0", "to": "2.0.0"}]
+        c = ap.collateral_of(a)
+        self.assertEqual((c[0]["type"], c[0]["major"]), ("upgraded", True))
+
+    def test_run_time_difference_is_detected(self):
+        own = {"web-token/jwt-library"}
+        got = [{"package": "web-token/jwt-library", "from": "4.2.6", "to": "4.3.1"},
+               {"package": "web-token/jwt-rsa15", "from": None, "to": "4.3.1"}, {"package": "web-token/jwt-unsecured", "from": None, "to": "4.3.1"}]
+        # nothing announced: both additions are a difference (the exact incident)
+        r = ap.compare_collateral(own, [], got)
+        self.assertEqual(sorted(x["package"] for x in r["unexpected"]), ["web-token/jwt-rsa15", "web-token/jwt-unsecured"])
+        # announced: no difference
+        self.assertEqual(ap.compare_collateral(own, self.ADDED, got)["unexpected"], [])
+        # announced with another version: a difference
+        other = [dict(c, to="4.3.0") for c in self.ADDED]
+        self.assertEqual(len(ap.compare_collateral(own, other, got)["unexpected"]), 2)
+        # announced as an addition but resolved as an upgrade: another effect
+        up = [{"package": "x/dep", "from": "1.0.0", "to": "1.1.0"}]
+        self.assertEqual(len(ap.compare_collateral(own, [dict(self.ADDED[0], package="x/dep", to="1.1.0")], up)["unexpected"]), 1)
+        # removal
+        self.assertEqual(ap.compare_collateral(own, [], [{"package": "x/gone", "from": "1.0.0", "to": None}])["unexpected"][0]["type"], "removed")
+
+    def test_collateral_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+
+            def lock(pk):
+                return json.dumps({"packages": [{"name": n, "version": v} for n, v in pk.items()], "packages-dev": []})
+            (t / "before.lock").write_text(lock({"web-token/jwt-library": "4.2.6"}))
+            (t / "after.lock").write_text(lock({"web-token/jwt-library": "4.3.1", "web-token/jwt-rsa15": "4.3.1", "web-token/jwt-unsecured": "4.3.1"}))
+            plan = {"decisions": [{"package": "web-token/jwt-library", "collateral": []}]}
+            (t / "plan.json").write_text(json.dumps(plan))
+            cmd = [sys.executable, "-I", str(HERE.parent / "scripts" / "security_apply.py"), "collateral", "--plan", str(t / "plan.json"),
+                   str(t / "before.lock"), str(t / "after.lock"), "web-token/jwt-library"]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("jwt-rsa15", r.stdout)
+            plan["decisions"][0]["collateral"] = self.ADDED
+            (t / "plan.json").write_text(json.dumps(plan))
+            self.assertEqual(subprocess.run(cmd, capture_output=True, text=True).returncode, 0)
+
+
+class TestScope(unittest.TestCase):
+    """Only composer.lock changes: the custom modules that use the package, else the whole custom suite (never --changed)."""
+
+    def test_modules_using_the_package(self):
+        a = real("action-web-token__jwt-library.json")
+        d = sel(report(a), force=["web-token/jwt-library"])["web-token/jwt-library"]
+        self.assertEqual(d["usage"]["files"], ["web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php"])
+        s = ap.phpunit_scope(d, "web/modules/custom")
+        self.assertEqual((s["mode"], s["modules"]), ("modules", ["web_smith_auth"]))
+
+    def test_no_custom_usage_runs_the_whole_custom_suite(self):
+        d = sel(report(action("v/lib", "demain")))["v/lib"]
+        s = ap.phpunit_scope(d, "web/modules/custom")
+        self.assertEqual((s["mode"], s["modules"]), ("all", []))
+        self.assertIn("suite custom complète", s["why"])
+
+    def test_usage_outside_the_custom_dir_does_not_count_and_parents_do(self):
+        d = {"usage": {"files": ["web/themes/custom/t/a.php", "web/modules/custom/m2/src/A.php", "web/modules/custom/m1/x.php"]}}
+        self.assertEqual(ap.phpunit_scope(d, "web/modules/custom/")["modules"], ["m1", "m2"])
+
+    def test_script_default_and_override(self):
+        src = (HERE.parent / "scripts" / "security-apply.sh").read_text()
+        self.assertIn('phpunit-scope --plan "$PLAN"', src)
+        self.assertIn('pcmd="bash $HERE/phpunit-all-custom.sh${mods:+ $mods}"', src)
+        self.assertIn('if [ -n "${APPLY_PHPUNIT_CMD:-}" ]; then pcmd="$APPLY_PHPUNIT_CMD"', src)
+        self.assertNotIn("--changed", src.replace("never `--changed`", "").replace("`--changed` maps", "").replace("--changed would", ""))

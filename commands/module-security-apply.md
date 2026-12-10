@@ -20,17 +20,20 @@ No "still running" message: notify only on a failure, an awaiting-user question,
 3. **Per action of the plan** (`STATE_DIR/security-apply/plan.json`):
    - `skip`: nothing. `blocked`: no ticket work beyond the follow-up (`security-apply.sh blocked <pkg> --ticket KEY --reason ...`, after creating the ticket in step 4).
      A fix blocked by a constraint is never worked around by editing `composer.json`; a local patch is never bypassed.
-   - `awaiting-user`: the plan carries the exact `question` (usages of the package in custom code on a major jump). Interactive: ask it, then re-run `check`
+   - `awaiting-user`: the plan carries the exact `question` (usages of the package in custom code on a major jump, a `composer require ... -W` widening of
+     the project's constraint, a collateral package added/removed/downgraded or with a major jump). Interactive: ask it, then re-run `check`
      with `--approve <pkg>`. Without a TTY or without an answer: the dashboard is in `awaiting-user` ("Waiting for you"), the action is skipped, the run goes on.
    - `apply`: a major jump without any direct usage is applied without asking, the proof (searched patterns, zero hit) is in the plan and the report.
    - Composite action: when the fix is blocked by a parent package (`blocked_by` / `unblock_with` of the report; fallback: the packages named in `blocked_by`),
      parent and vulnerable package are updated together in ONE action and ONE ticket (`composer update <parent> <pkg> --with-dependencies`, parent pinned to the
-     lowest compatible version with a temporary `--with` constraint when the auditor gives one). The impact rule covers both packages.
+     lowest compatible version announced by `unblock_with`, and the vulnerable package on its lowest fix, with temporary `--with` constraints: the auditor's `pins`).
+     The impact rule covers both packages. `unresolved_blockers` or a simulation that does not reach the fix: `blocked`, never widened silently.
+   - Collateral: announced upgrades (no major jump, no patch) are applied; any difference found at run time (unannounced package, other version) = stop and rollback.
 4. **Ticket** (one per action, always under the epic `SECURITY_EPIC`, parent set at creation): `security-apply.sh ticket <pkg> [--dry-run]` prints the key.
    `SECURITY_EPIC` empty (exit 6): ask the user which epic, never create an orphan ticket.
 5. **Apply**: `security-apply.sh apply <pkg> --ticket KEY [--dry-run]` creates the branch named after the key (from production, or from the current branch for
-   "avant merge" actions), then: targeted `composer update`, patches/constraints untouched, `drush updb` + config export and diff, phpunit scoped to the modules
-   that use the package, smoke test, re-audit (the advisory must be gone), commit of `composer.json`/`composer.lock` only. Any failure rolls back and moves the
+   "avant merge" actions), then: targeted `composer update`, patches/constraints untouched, `drush updb` + config export and diff, phpunit scoped to the custom modules
+   that use the package (none: the whole custom suite; `APPLY_PHPUNIT_CMD` replaces it), smoke test, re-audit (the advisory must be gone), commit of `composer.json`/`composer.lock` only. Any failure rolls back and moves the
    ticket to blocked. With `--batch`: create the branch once (first action) and pass `--no-branch` to the next ones; still one ticket per action.
 6. **End.** `security-apply.sh report` writes `STATE_DIR/runs/<run>/test-report.md` (and the MR text), `run-log.sh end`. Then, unless `--dry-run`, the single
    final `security-apply.sh push <branch>`. Reply with a short digest: applied, bypassed, blocked, awaiting-user, what was not verified (skipped steps are

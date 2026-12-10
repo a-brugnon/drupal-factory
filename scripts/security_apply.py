@@ -9,13 +9,24 @@ commands/module-security-apply.md. Subcommands:
   ticket    Jira ticket payload (parent set at creation) + merge request text of one action, written to files
   reaudit   composer audit on the working tree: did the advisories of the action disappear?
   changed   packages whose version changed between two composer.lock files (collateral updates)
+  collateral compare the lock changes of a run with what the auditor announced (any difference = stop and rollback)
+  jsondiff  which requirements of composer.json changed (only a constraint widening that was approved may change it)
+  phpunit-scope  modules to test for an action (the custom modules using the package, else the whole custom suite)
 
 Plan decisions (one per action of the report):
   apply          to be applied (flag `bypass` set when the verdict alone would not select it)
   skip           not selected (level not in SECURITY_APPLY_LEVELS, ignored, no flag)
   blocked        cannot be applied: fix blocked by a constraint, local patch, no fix version (never silently worked around)
-  awaiting-user  an impact was detected (usage of the package in the custom code on a major jump, or a constraint change):
-                 the exact question is in `question`; answer with --approve <vendor/pkg>
+  awaiting-user  an impact was detected (usage of the package in the custom code on a major jump, a constraint widening of
+                 composer.json (`composer require ... -W` in the auditor's command), a collateral package ADDED, REMOVED,
+                 DOWNGRADED or with a major jump): the exact question is in `question`; answer with --approve <vendor/pkg>
+
+Schema consumed (the auditor's, see report.json): action.packages, composite, blocked_by [{by, version, constraint}],
+unblock_with [{package, installed, version, constraint, jump, root_allows, validated_by_dry_run, branches, ...}],
+unresolved_blockers, pins {package: constraint} (the lowest corrective versions its simulation validated), pin_failed,
+collateral [{package, type: installed|upgraded|downgraded|removed, from, to, jump, major, branches}], command.
+Tolerant fallback: `unblock_with` as a list of names or of {package|name, version|constraint}; no `pins` -> derived from them;
+no `collateral` -> per_branch[*].collateral_updates read as upgrades.
 """
 import argparse
 import json
@@ -108,17 +119,123 @@ def unblock_packages(action, blockers):
     return sorted({x for x in out if x and re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", x) and x != action["package"]})
 
 
-def unblock_pins(action):
-    """Temporary composer constraints (`composer update --with pkg:constraint`, composer.json untouched) for the parents the auditor
-    gave with a version: the lowest compatible one, not the latest. {package: constraint}."""
+def _pin(ver):
+    """`1.5.0` / `v1.5.0` -> `~1.5.0` (the lowest corrective line); a real constraint (^1.5, >=1.5 <2) is kept as given."""
+    ver = str(ver).strip()
+    if re.search(r"[~^*<>|, ]", ver):
+        return ver
+    v = ver.lstrip("v")
+    return "~" + v + ".0" * max(0, 3 - (v.count(".") + 1))
+
+
+def pins_of(action):
+    """Temporary composer constraints (`composer update ... --with pkg:constraint`, composer.json untouched): the LOWEST version the
+    auditor announces, never the latest the constraints allow (composer would pick 4.3.1 for a 4.2.10 fix, smtp 1.6.0 for 1.5.0).
+    The auditor's `pins` are used as given, an empty dict included (its pinned simulation failed: the announced one is unpinned).
+    Fallback (older report): the `version` of every `unblock_with` entry (its `constraint` only when no version) + ~target of the package."""
+    if isinstance(action.get("pins"), dict):
+        return dict(action["pins"])
     pins = {}
     for u in action.get("unblock_with") or []:
         if isinstance(u, dict):
             name = u.get("package") or u.get("name")
-            ver = u.get("constraint") or u.get("version") or u.get("target")
+            ver = u.get("version") or u.get("target") or u.get("constraint")
             if name and ver:
-                pins[name] = ver if re.search(r"[~^*<>|, ]", ver) else "~" + ver.lstrip("v") + ("" if ver.count(".") >= 2 else ".0")
+                pins[name] = _pin(ver)
+    if action.get("target"):
+        pins[action["package"]] = _pin(action["target"])
     return pins
+
+
+def widening_of(action):
+    """Constraint widening of composer.json: {package: constraint} when the auditor's command starts with `composer require ... -W`
+    (an unblock_with entry has root_allows False). It changes the project's own constraints: an impact, never applied without --approve."""
+    out = {}
+    m = re.match(r"\s*composer require\s+(.+?)\s+-W\b", action.get("command") or "")
+    if m:
+        for tok in m.group(1).split():
+            if ":" in tok and not tok.startswith("-"):
+                name, con = tok.split(":", 1)
+                out[name] = con
+    for u in action.get("unblock_with") or []:
+        if isinstance(u, dict) and u.get("root_allows") is False:
+            name = u.get("package") or u.get("name")
+            out.setdefault(name, u.get("constraint") or _pin(u.get("version")))
+    return out
+
+
+def collateral_of(action):
+    """What the auditor announces besides the action's own packages: [{package, type, from, to, jump, major}]."""
+    out = [dict(c) for c in action.get("collateral") or []]
+    if not out and "collateral" not in action:  # older report: per_branch collateral_updates (upgrades only)
+        seen = set()
+        for pb in (action.get("per_branch") or {}).values():
+            for c in pb.get("collateral_updates") or []:
+                key = (c.get("package"), c.get("from"), c.get("to"))
+                if key not in seen:
+                    seen.add(key)
+                    jump = sa.jump_kind(c.get("from"), c.get("to"))
+                    out.append({"package": c["package"], "type": "upgraded", "from": c.get("from"), "to": c.get("to"), "jump": jump, "major": jump == "majeur"})
+    return out
+
+
+COLLATERAL_FR = {"installed": "ajouté", "upgraded": "mis à jour", "downgraded": "rétrogradé", "removed": "retiré"}
+
+
+def collateral_text(c):
+    v = {"installed": f"{c.get('to')}", "removed": f"{c.get('from')}"}.get(c["type"], f"{c.get('from')} -> {c.get('to')}")
+    return f"{c['package']} {COLLATERAL_FR.get(c['type'], c['type'])} ({v})" + (", saut majeur" if c.get("major") else "")
+
+
+def _ver(v):
+    return None if v is None else str(v).lstrip("v")
+
+
+def compare_collateral(own, announced, changed):
+    """Differences between the lock changes of a run (`changed`: [{package, from, to}]) and the auditor's announcement.
+    `own`: the packages of the action (vulnerable one + parents), free to move. Anything else must be announced, with the same effect
+    (type and resulting version): an unannounced package, a different version or a different effect = a difference found at run time."""
+    ann = {}
+    for c in announced:
+        ann.setdefault(c["package"], []).append(c)
+    unexpected = []
+    for ch in changed:
+        name = ch["package"]
+        if name in own:
+            continue
+        typ = "installed" if ch["from"] is None else ("removed" if ch["to"] is None else
+                                                       ("downgraded" if (sa.vcmp(ch["to"], ch["from"]) or 0) < 0 else "upgraded"))
+        if not any(a["type"] == typ and _ver(a.get("to")) == _ver(ch["to"]) for a in ann.get(name, [])):
+            known = ann.get(name)
+            unexpected.append({"package": name, "type": typ, "from": ch["from"], "to": ch["to"],
+                               "announced": [collateral_text(a) for a in known] if known else None})
+    missing = sorted(n for n in ann if n not in own and not any(c["package"] == n for c in changed))
+    return {"unexpected": unexpected, "missing": missing}
+
+
+def phpunit_scope(decision, custom_dir):
+    """Which tests when only composer.lock changes: the custom modules whose code uses the package (or its parents); when none does,
+    the whole custom suite (`--changed` maps a lock change to no module, so it would run nothing)."""
+    files = (decision.get("usage") or {}).get("files") or []
+    prefix = custom_dir.rstrip("/") + "/"
+    mods = sorted({f[len(prefix):].split("/")[0] for f in files if f.startswith(prefix)})
+    if mods:
+        return {"mode": "modules", "modules": mods, "why": f"modules custom qui utilisent le paquet : {', '.join(mods)}"}
+    return {"mode": "all", "modules": [], "why": "aucun module custom n'utilise le paquet : suite custom complète (--changed ne couvre pas un changement de composer.lock seul)"}
+
+
+def json_changes(before, after):
+    """Top-level keys and requirement entries of composer.json that differ: ['require:pkg', 'extra', ...]."""
+    b, a = json.loads(before), json.loads(after)
+    out = []
+    for k in sorted(set(a) | set(b)):
+        if k in ("require", "require-dev"):
+            for n in sorted(set(a.get(k, {})) | set(b.get(k, {}))):
+                if a.get(k, {}).get(n) != b.get(k, {}).get(n):
+                    out.append(f"{k}:{n}")
+        elif a.get(k) != b.get(k):
+            out.append(k)
+    return out
 
 
 def composite_command(action, parents):
@@ -172,6 +289,14 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
         return d
     blockers = blockers_of(action)
     parents = []
+    ups = [u for u in action.get("unblock_with") or [] if isinstance(u, dict)]
+    if action.get("unresolved_blockers"):
+        un = "; ".join(f"{x.get('by')}" + (f" {x['version']}" if x.get("version") else "") + f" exige {x.get('constraint')} ({x.get('reason', 'sans issue')})"
+                       for x in action["unresolved_blockers"])
+        d.update(decision="blocked", impact={"kind": "fix-blocked", "constraints": blockers, "unresolved": action["unresolved_blockers"]})
+        d["reasons"].append(f"correctif {action['target']} bloqué par une contrainte sans issue trouvée par l'auditeur ({un}) : "
+                            "pas résolu en éditant composer.json ; ticket de suivi")
+        return d
     if blockers:
         parents = unblock_packages(action, blockers)
         txt = "; ".join(f"{b['by']}" + (f" {b['version']}" if b.get("version") else "") + f" exige {b['constraint']}" for b in blockers)
@@ -181,11 +306,26 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
             d["reasons"].append(f"correctif {action['target']} bloqué par une contrainte ({txt}) et aucun paquet parent débloquant n'est connu : "
                                 "pas résolu en éditant composer.json ; ticket de suivi")
             return d
+        if any(u.get("validated_by_dry_run") is False for u in ups):
+            d["decision"] = "blocked"
+            d["reasons"].append(f"la simulation composer update --dry-run de l'ensemble ({', '.join(parents + [pkg])}) n'est pas concluante pour {pkg} "
+                                f"(cible {action['target']} non atteinte) : stop, signalé, la contrainte n'est pas élargie en silence")
+            return d
         # composite action: the blocking parent(s) and the vulnerable package are updated together, one ticket
         d["composite"] = {"parents": parents, "blocked_by": blockers, "why": txt,
-                          "command": composite_command(action, parents), "with": unblock_pins(action)}
+                          "command": composite_command(action, parents), "with": pins_of(action),
+                          "unblock_with": [{k: u.get(k) for k in ("package", "installed", "version", "constraint", "jump", "depth", "root_allows",
+                                                                  "validated_by_dry_run", "branches")} for u in ups],
+                          "validated_by_dry_run": next((u["validated_by_dry_run"] for u in ups if "validated_by_dry_run" in u), None)}
         d["command"] = d["composite"]["command"]
         d["reasons"].append(f"action composite : {', '.join(parents)} est mis à jour avec {pkg} car {txt}")
+        if d["composite"]["validated_by_dry_run"] is None:
+            d["reasons"].append("simulation de l'ensemble indisponible lors de l'audit : confirmation seulement à l'application")
+    d["with"] = pins_of(action)
+    if d["with"]:
+        d["reasons"].append("versions épinglées (--with, composer.json intact) : " + ", ".join(f"{k}:{v}" for k, v in sorted(d["with"].items())))
+    elif action.get("pin_failed"):
+        d["reasons"].append("la résolution épinglée a échoué lors de l'audit : l'ensemble annoncé est celui de la simulation sans épingle")
     # Impact rule: major jump (of the package or of its blocking parent) with a direct usage, or a local patch on a parent
     for par in parents:
         pp = [x for x in (usage_fn(action, par).get("patches") or [])]
@@ -193,33 +333,56 @@ def decide(action, grid, levels, force, all_flag, approved, usage_fn=None):
             d.update(decision="blocked", impact={"kind": "patch-local", "patches": pp})
             d["reasons"].append(f"patch local sur le paquet parent {par} : stop, signalé, jamais contourné")
             return d
-    if action.get("jump") == "majeur" or parents:
-        u = usage_fn(action)
-        for par in parents:
-            up = usage_fn(action, par)
-            u = {"hit_count": u["hit_count"] + up["hit_count"], "files": sorted(set(u["files"]) | set(up["files"])),
-                 "config_objects": sorted(set(u["config_objects"]) | set(up["config_objects"]))}
-        if action.get("jump") != "majeur":
-            pass  # a minor/patch update with a composite parent: parent jump is not known offline, usage alone does not block
-        elif u["hit_count"] > 0 or u["config_objects"]:
-            d["impact"] = {"kind": "major-with-usage", "usage": u}
-            d["question"] = (f"Saut majeur {pkg} {_inst(action)} -> {action['target']}" + (f" (avec {', '.join(parents)})" if parents else "")
+    u = usage_fn(action)
+    for par in parents:
+        up = usage_fn(action, par)
+        u = {"hit_count": u["hit_count"] + up["hit_count"], "files": sorted(set(u["files"]) | set(up["files"])),
+             "config_objects": sorted(set(u["config_objects"]) | set(up["config_objects"]))}
+    d["usage"] = {"hit_count": u["hit_count"], "files": u["files"], "config_objects": u["config_objects"]}
+    impacts, questions = [], []
+    # a. widening of composer.json (`composer require ... -W`): the project's own constraints change
+    wide = widening_of(action)
+    if wide:
+        d["widen"] = wide
+        impacts.append({"kind": "constraint-widening", "constraints": wide})
+        questions.append("Élargissement de contrainte dans composer.json (" + ", ".join(f"{k} -> {v}" for k, v in sorted(wide.items()))
+                         + ") : la contrainte du projet change, hors du seul composer.lock.")
+    # b. collateral announced by the auditor's simulation
+    coll = collateral_of(action)
+    if coll:
+        d["collateral"] = coll
+        loud = [c for c in coll if c["type"] in ("installed", "removed", "downgraded") or c.get("major")]
+        if loud:
+            impacts.append({"kind": "collateral", "collateral": loud})
+            questions.append("Effets collatéraux annoncés par l'auditeur : " + "; ".join(collateral_text(c) for c in loud) + ".")
+        quiet = [c for c in coll if c not in loud]
+        if quiet:
+            d["reasons"].append("collatéral prévu et annoncé par l'auditeur, sans saut majeur ni patch, appliqué : " + "; ".join(collateral_text(c) for c in quiet))
+    # c. major jump (of the package or of a blocking parent) with direct usage
+    majeur = action.get("jump") == "majeur" or any(x.get("jump") == "majeur" for x in ups)
+    if majeur:
+        if u["hit_count"] > 0 or u["config_objects"]:
+            impacts.append({"kind": "major-with-usage", "usage": u})
+            questions.append(f"Saut majeur {pkg} {_inst(action)} -> {action['target']}" + (f" (avec {', '.join(parents)})" if parents else "")
                              + f" : {u['hit_count']} usage(s) direct(s) dans le code custom "
                              f"({', '.join(u['files'][:6]) or 'config seulement'}"
-                             + (f" ; config : {', '.join(u['config_objects'][:4])}" if u["config_objects"] else "")
-                             + f"). Appliquer quand même ? Réponse : --approve {pkg}")
-            if pkg not in approved:
-                d["decision"] = "awaiting-user"
-                d["reasons"].append("saut majeur avec usage direct de l'API du paquet : accord demandé")
-                return d
-            d["answered_question"], d["question"] = d["question"], None
-            d["reasons"].append("saut majeur avec usage direct, approuvé par l'utilisateur")
-        if action.get("jump") == "majeur" and not (u["hit_count"] > 0 or u["config_objects"]):
+                             + (f" ; config : {', '.join(u['config_objects'][:4])}" if u["config_objects"] else "") + ").")
+        else:
             d["proof"] = {"kind": "major-without-usage", "usage": u,
                           "text": "saut majeur sans usage direct dans le code custom (aucune occurrence du namespace/module"
                                   + (f" de {pkg} ni de {', '.join(parents)}" if parents else "")
                                   + " dans les chemins analysés) et sans patch local : appliqué sans demander"}
-            d["reasons"].append(d["proof"]["text"])
+    if questions:
+        d["impact"] = impacts[0] if len(impacts) == 1 else {"kind": "multiple", "items": impacts}
+        d["question"] = " ".join(questions) + f" Appliquer quand même ? Réponse : --approve {pkg}"
+        if pkg not in approved:
+            d["decision"] = "awaiting-user"
+            d["reasons"].append("impact détecté (" + ", ".join(i["kind"] for i in impacts) + ") : accord demandé")
+            return d
+        d["answered_question"], d["question"] = d["question"], None
+        d["reasons"].append("impact (" + ", ".join(i["kind"] for i in impacts) + ") approuvé par l'utilisateur")
+    if d.get("proof"):
+        d["reasons"].append(d["proof"]["text"])
     d["reasons"].append(f"{pkg} {_inst(action)} -> {action['target']} ({action.get('jump')})")
     return d
 
@@ -263,6 +426,14 @@ def description_lines(action, decision, report):
     lines += ["", f"Branches concernées : {', '.join(action.get('branches') or [])}"
               + (" (présent seulement sur la branche courante : à corriger avant merge)" if action.get("before_merge") else ""),
               f"Commande : {decision.get('command')}"]
+    if decision.get("with"):
+        lines += ["", "Versions épinglées (contrainte temporaire --with, composer.json intact) : "
+                  + ", ".join(f"{k} {v}" for k, v in sorted(decision["with"].items()))]
+    if decision.get("collateral"):
+        lines += ["", "Effets collatéraux annoncés par l'auditeur :"] + _bullets([collateral_text(c) for c in decision["collateral"]])
+    if decision.get("widen"):
+        lines += ["", "Élargissement de contrainte dans composer.json : " + ", ".join(f"{k} -> {v}" for k, v in sorted(decision["widen"].items()))
+                  + (" (approuvé par l'utilisateur)" if decision.get("answered_question") else "")]
     if decision.get("proof"):
         lines += ["", "Saut majeur sans impact : " + decision["proof"]["text"]]
     if decision.get("bypass"):
@@ -462,6 +633,42 @@ def cmd_changed(a):
     return 0
 
 
+def cmd_collateral(a):
+    """Exit 0: the lock changes match the announcement; 1: a difference found at run time (the caller stops and rolls back)."""
+    plan = json.loads(Path(a.plan).read_text())
+    dec = next((d for d in plan["decisions"] if d["package"] == a.package), None)
+    if not dec:
+        print(f"ERROR: {a.package} absent du plan", file=sys.stderr)
+        return 2
+    changed = changed_packages(Path(a.before).read_text(), Path(a.after).read_text())
+    own = {a.package} | set((dec.get("composite") or {}).get("parents") or [])
+    res = compare_collateral(own, dec.get("collateral") or [], changed)
+    res["changed"] = changed
+    print(json.dumps(res, ensure_ascii=False))
+    return 1 if res["unexpected"] else 0
+
+
+def cmd_jsondiff(a):
+    """Exit 0: composer.json changed only on the approved widening; 1: anything else changed."""
+    plan = json.loads(Path(a.plan).read_text())
+    dec = next((d for d in plan["decisions"] if d["package"] == a.package), None) or {}
+    allowed = {f"{k}:{p}" for p in (dec.get("widen") or {}) for k in ("require", "require-dev")}
+    ch = json_changes(Path(a.before).read_text(), Path(a.after).read_text())
+    bad = [c for c in ch if c not in allowed]
+    print(json.dumps({"changed": ch, "unexpected": bad}, ensure_ascii=False))
+    return 1 if bad else 0
+
+
+def cmd_phpunit_scope(a):
+    plan = json.loads(Path(a.plan).read_text())
+    dec = next((d for d in plan["decisions"] if d["package"] == a.package), None)
+    if not dec:
+        print(f"ERROR: {a.package} absent du plan", file=sys.stderr)
+        return 2
+    print(json.dumps(phpunit_scope(dec, a.custom_dir), ensure_ascii=False))
+    return 0
+
+
 def cmd_report(a):
     """Test report of the run (templates/test-report.md layout) + the batch merge request text."""
     plan = json.loads(Path(a.plan).read_text())
@@ -558,6 +765,23 @@ def main(argv=None):
     ch.add_argument("before")
     ch.add_argument("after")
     ch.set_defaults(fn=cmd_changed)
+    co = sub.add_parser("collateral")
+    co.add_argument("--plan", required=True)
+    co.add_argument("before")
+    co.add_argument("after")
+    co.add_argument("package")
+    co.set_defaults(fn=cmd_collateral)
+    jd = sub.add_parser("jsondiff")
+    jd.add_argument("--plan", required=True)
+    jd.add_argument("before")
+    jd.add_argument("after")
+    jd.add_argument("package")
+    jd.set_defaults(fn=cmd_jsondiff)
+    ps = sub.add_parser("phpunit-scope")
+    ps.add_argument("--plan", required=True)
+    ps.add_argument("--custom-dir", required=True)
+    ps.add_argument("package")
+    ps.set_defaults(fn=cmd_phpunit_scope)
     rp = sub.add_parser("report")
     rp.add_argument("--plan", required=True)
     rp.add_argument("--results", required=True)

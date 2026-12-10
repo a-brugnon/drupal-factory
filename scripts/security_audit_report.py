@@ -223,6 +223,34 @@ def render_composite(a):
     return ""
 
 
+COLLATERAL_FR = {"installed": "ajouté", "upgraded": "mis à jour", "downgraded": "rétrogradé", "removed": "retiré"}
+
+
+def render_collateral(a):
+    """What the simulation moves besides the action's own packages (added, removed, upgraded): folded, open when something is
+    added, removed or jumps a major version. Also says which versions the simulation pinned."""
+    cl = a.get("collateral") or []
+    pins = a.get("pins") or {}
+    pf = a.get("pin_failed") or []
+    if not cl and not pf:
+        return ""  # nothing moves besides the fix: no box (the pinned versions are in the command)
+    rows = "".join(
+        f"<tr><td>{e(c['package'])}</td><td>{e(COLLATERAL_FR.get(c['type'], c['type']))}</td><td>{e(c.get('from') or '—')}</td><td>{e(c.get('to') or '—')}</td>"
+        f"<td>{'<b>majeur</b>' if c.get('major') else e(c.get('jump') or '—')}</td><td>{e(', '.join(c.get('branches') or []))}</td></tr>" for c in cl)
+    table = (f'<div class="tw"><table class="adv"><thead><tr><th>Paquet</th><th>Effet</th><th>Avant</th><th>Après</th><th>Saut</th><th>Branches</th></tr></thead>'
+             f"<tbody>{rows}</tbody></table></div>") if cl else "<p class='hint'>Aucun autre paquet n'est ajouté, retiré ou mis à jour.</p>"
+    hint = ""
+    if pins:
+        hint += ("<p class='hint'>Versions épinglées par la simulation (contrainte temporaire, composer.json intact) : "
+                 + ", ".join(f"<code>{e(k)} {e(v)}</code>" for k, v in sorted(pins.items())) + " : la plus basse version corrective, pas la dernière publiée.</p>")
+    for x in pf:
+        hint += (f"<p class='hint'><b>La résolution épinglée a échoué</b> sur {e(x['branch'])} : la simulation sans épingle est affichée "
+                 f"({e((x.get('error') or '').splitlines()[0][:160] if x.get('error') else '')}).</p>")
+    loud = any(c["type"] != "upgraded" or c.get("major") for c in cl)
+    return (f'<details class="collateral"{" open" if loud else ""}><summary>Effets collatéraux de la mise à jour ({len(cl)})</summary>'
+            f'<div class="in">{table}{hint}</div></details>')
+
+
 def render_advisories(a, grid):
     sev = grid["severity_labels_fr"]
     chk = checks_by_id(a)
@@ -275,6 +303,8 @@ def render_action(a, grid):
         chips.append(chip("à corriger avant merge", "strong"))
     if a["jump"] == "majeur":
         chips.append(chip("saut majeur"))
+    if any(c["type"] in ("installed", "removed", "downgraded") or c.get("major") for c in a.get("collateral") or []):
+        chips.append(chip("collatéral : ajout/retrait/saut majeur", "strong"))
     if a["triage"]["watched"]:
         chips.append(chip("surveillé"))
     if v["provisional"]:
@@ -290,6 +320,7 @@ def render_action(a, grid):
 <div class="chips">{''.join(chips)}</div>
 <ul class="pts">{pts}</ul>
 {render_composite(a)}
+{render_collateral(a)}
 <div>Commande : <span class="cmd">{e(a['command'])}</span></div>
 <details><summary>Les {a['advisory_count']} avis, par gravité</summary><div class="in">{render_advisories(a, grid)}</div></details>
 {render_proofs(a)}

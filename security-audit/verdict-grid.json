@@ -95,9 +95,9 @@
     "with a single branch analysed (current == production) the rule has no effect."
   ],
   "fix_risk": {
-    "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint (and no unblocking version found), or a local patch on the package. medium = custom code uses the package, or a minor jump, or the fix pulls other packages, or the fix needs its blocking parent package updated too. low = otherwise.",
-    "high_if": ["major_jump", "fix_blocked", "local_patches"],
-    "medium_if": ["custom_usage", "minor_jump", "collateral_updates", "unblock_update"]
+    "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint (and no unblocking version found), or a local patch on the package, or a major jump of another package pulled along. medium = custom code uses the package, or a minor jump, or the fix pulls other packages (upgraded), or it adds, removes or downgrades packages, or the fix needs its blocking parent package updated too. low = otherwise.",
+    "high_if": ["major_jump", "fix_blocked", "local_patches", "collateral_major"],
+    "medium_if": ["custom_usage", "minor_jump", "collateral_updates", "collateral_added", "unblock_update"]
   },
   "llm": {
     "_doc": "Which actions get a targeted analysis. explore = Sonnet reads the code (exposure). decide = the most capable model (Fable) takes the final decision. The script settles everything else.",

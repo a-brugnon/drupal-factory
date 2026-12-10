@@ -495,7 +495,7 @@ class UnblockTests(unittest.TestCase):
     def setUp(self):
         self._show, self._dry = sa.composer_show, sa.composer_dry_run
 
-        def dry(branch, pkg, timeout=180, with_deps=False):
+        def dry(branch, pkg, timeout=180, with_deps=False, pins=None):
             pk = [pkg] if isinstance(pkg, str) else pkg
             return {"command": "composer update " + " ".join(pk), "ok": True, "nothing_to_modify": False, "error": None,
                     "upgrades": [{"package": n, "from": "1", "to": "2"} for n in pk]}
@@ -721,3 +721,98 @@ class GridTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CollateralAndPinTests(unittest.TestCase):
+    """The simulation exposes what composer ADDS/REMOVES/moves besides the fix (jwt-library 4.2.10 became 4.3.1 + jwt-rsa15 + jwt-unsecured)."""
+
+    def setUp(self):
+        self._show, self._dry = sa.composer_show, sa.composer_dry_run
+        self.calls = []
+
+    def tearDown(self):
+        sa.composer_show, sa.composer_dry_run = self._show, self._dry
+
+    def test_lock_operations_are_parsed_from_the_real_composer_output_and_the_install_phase_is_ignored(self):
+        out = (FIX / "composer-update-dry-run-unpinned.txt").read_text()
+        ops = sa.parse_lock_operations(out + "\n  - Upgrading noise/after-install (1 => 2)\n")
+        self.assertEqual(ops["upgrades"], [{"package": "web-token/jwt-library", "from": "4.2.6", "to": "4.3.1"}])
+        self.assertEqual([x["package"] for x in ops["installs"]], ["web-token/jwt-rsa15", "web-token/jwt-unsecured"])
+        self.assertEqual(ops["removals"], [])
+        self.assertEqual(sa.parse_lock_operations("Lock file operations: 0 installs, 1 update, 1 removal\n  - Removing a/b (1.0.0)\n")["removals"],
+                         [{"package": "a/b", "from": "1.0.0"}])
+
+    def test_collateral_types_and_major_jumps(self):
+        sim = {"ok": True, "nothing_to_modify": False,
+               "upgrades": [{"package": "v/lib", "from": "1.0.0", "to": "1.0.1"}, {"package": "x/minor", "from": "v1.1.0", "to": "v1.2.0"},
+                            {"package": "x/major", "from": "1.9.0", "to": "2.0.0"}, {"package": "x/down", "from": "2.1.0", "to": "2.0.0"}],
+               "installs": [{"package": "x/new", "to": "4.3.1"}], "removals": [{"package": "x/old", "from": "0.9.0"}]}
+        c = {x["package"]: x for x in sa.collateral_of(sim, {"v/lib"})}
+        self.assertEqual({k: v["type"] for k, v in c.items()},
+                         {"x/minor": "upgraded", "x/major": "upgraded", "x/down": "downgraded", "x/new": "installed", "x/old": "removed"})
+        self.assertEqual((c["x/minor"]["jump"], c["x/minor"]["major"]), ("mineur", False))
+        self.assertTrue(c["x/major"]["major"])
+        self.assertEqual((c["x/new"]["from"], c["x/new"]["to"]), (None, "4.3.1"))
+        self.assertEqual(sa.collateral_of({"ok": False, "nothing_to_modify": False, "upgrades": sim["upgrades"]}, set()), [])
+
+    def test_pin_is_the_lowest_corrective_line(self):
+        self.assertEqual((sa.pin_of("4.2.10"), sa.pin_of("v6.12.0"), sa.pin_of("1.5")), ("~4.2.10", "~6.12.0", "~1.5.0"))
+
+    def test_simulation_is_pinned_and_falls_back_visibly(self):
+        def dry(branch, pkg, timeout=180, with_deps=False, pins=None):
+            self.calls.append(dict(pins or {}))
+            if pins:
+                return {"command": "pinned", "ok": False, "nothing_to_modify": False, "upgrades": [], "installs": [], "removals": [], "pins": pins, "error": "Problem 1\n conflict"}
+            return {"command": "plain", "ok": True, "nothing_to_modify": False, "upgrades": [{"package": "v/lib", "from": "1", "to": "2"}], "installs": [], "removals": [], "pins": {}, "error": None}
+        sa.composer_dry_run = dry
+        info = sa.simulate(None, "v/lib", {"v/lib": "~2.0.0"})
+        self.assertEqual(self.calls, [{"v/lib": "~2.0.0"}, {}])
+        self.assertEqual((info["ok"], info["pins"], info["pin_failed"]["pins"]), (True, {}, {"v/lib": "~2.0.0"}))
+        self.calls.clear()
+        self.assertNotIn("pin_failed", sa.simulate(None, "v/lib", None))
+
+    def build(self, sim):
+        sa.composer_dry_run = lambda *a, **k: sim
+        b = lib_branch([pkg("vendor/lib", "1.5.0"), pkg("drupal/core", "11.4.0", "drupal-core")], {"vendor/lib": "^1.4"}, affected="<1.5.2")
+        return sa.build_actions(GRID, {"current": b}, b.cfg, {("current", "vendor/lib"): sim})[0]
+
+    def sim(self, **kw):
+        base = {"command": "c", "ok": True, "nothing_to_modify": False, "error": None, "pins": {"vendor/lib": "~1.5.2"},
+                "upgrades": [{"package": "vendor/lib", "from": "1.5.0", "to": "1.5.2"}], "installs": [], "removals": []}
+        return dict(base, **kw)
+
+    def test_clean_simulation_has_no_collateral_and_a_pinned_command(self):
+        a = self.build(self.sim())
+        self.assertEqual((a["collateral"], a["pins"], a["pin_failed"]), ([], {"vendor/lib": "~1.5.2"}, []))
+        self.assertEqual(a["command"], "composer update vendor/lib --with vendor/lib:~1.5.2")
+        self.assertEqual(a["triage"]["fix_risk"], "low")
+
+    def test_added_packages_are_exposed_and_raise_the_risk(self):
+        a = self.build(self.sim(installs=[{"package": "vendor/new-a", "to": "1.5.2"}, {"package": "vendor/new-b", "to": "1.5.2"}]))
+        self.assertEqual([(c["package"], c["type"]) for c in a["collateral"]], [("vendor/new-a", "installed"), ("vendor/new-b", "installed")])
+        self.assertEqual(a["collateral"][0]["branches"], ["current"])
+        self.assertEqual(a["triage"]["fix_risk"], "medium")
+        self.assertIn("le correctif ajoute, retire ou rétrograde des paquets", a["triage"]["fix_risk_reasons"])
+        self.assertTrue(any("vendor/new-a ajouté (1.5.2)" in r for r in sa.human_reasons(a, GRID)))
+
+    def test_collateral_major_jump_is_high_risk_and_removal_medium(self):
+        a = self.build(self.sim(upgrades=[{"package": "vendor/lib", "from": "1.5.0", "to": "1.5.2"}, {"package": "x/dep", "from": "1.0.0", "to": "2.0.0"}]))
+        self.assertEqual(a["triage"]["fix_risk"], "high")
+        self.assertIn("le correctif fait un saut de version majeure sur un autre paquet", a["triage"]["fix_risk_reasons"])
+        b = self.build(self.sim(removals=[{"package": "x/old", "from": "0.9.0"}]))
+        self.assertEqual((b["collateral"][0]["type"], b["triage"]["fix_risk"]), ("removed", "medium"))
+
+    def test_page_shows_the_collateral_box_and_keeps_its_guarantees(self):
+        a = self.build(self.sim(installs=[{"package": "vendor/<new>", "to": "1.5.2"}]))
+        a["verdict"] = {"level": "demain", "label": "Demain", "provisional": False, "source": "grille", "reasons": ["r"], "evidence": [], "critical_checks": [],
+                        "signature": {"digest": "d", "generated_at": "t", "grid_sha": "g", "lock_sha": {"current": "abcdef123456"}}}
+        html = rep.render_collateral(a)
+        self.assertIn("Effets collatéraux de la mise à jour (1)", html)
+        self.assertIn("<details class=\"collateral\" open>", html)  # something is added: open
+        self.assertIn("vendor/&lt;new&gt;", html)
+        self.assertIn("ajouté", html)
+        self.assertIn("vendor/lib ~1.5.2", html)
+        self.assertEqual(rep.render_collateral({"collateral": [], "pins": {}, "pin_failed": []}), "")
+        quiet = rep.render_collateral({"collateral": [{"package": "x/y", "type": "upgraded", "from": "1.0.0", "to": "1.0.1", "jump": "correctif", "major": False, "branches": ["prod"]}],
+                                       "pins": {}, "pin_failed": []})
+        self.assertNotIn(" open", quiet)

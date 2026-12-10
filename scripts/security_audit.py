@@ -544,14 +544,25 @@ class Branch:
 # ---------------------------------------------------------------------------------------------------------------
 # Dry run in a throwaway directory
 # ---------------------------------------------------------------------------------------------------------------
-def composer_dry_run(branch, pkg, timeout=180, with_deps=False):
+def pin_of(version):
+    """Temporary composer constraint holding the LOWEST corrective line: `~X.Y.Z` = >=X.Y.Z <X.(Y+1).0."""
+    v = str(version).lstrip("v")
+    return "~" + v + (".0" * max(0, 3 - (v.count(".") + 1)))
+
+
+def composer_dry_run(branch, pkg, timeout=180, with_deps=False, pins=None):
     """`composer update <pkg...> --dry-run` on a COPY of composer.json/lock. Returns a dict, never raises.
-    pkg is a package name or a list of names (a fix that needs its blocking parent updated too)."""
+    pkg is a package name or a list of names (a fix that needs its blocking parent updated too).
+    pins: {package: constraint} -> `--with package:constraint` (temporary, composer.json untouched): keeps the resolution on the
+    lowest corrective line instead of the latest version. The lock-file operations are read (the part before the install phase):
+    upgrades (Upgrading/Downgrading), installs (Locking: package ADDED), removals (Removing)."""
     pkgs = [pkg] if isinstance(pkg, str) else list(pkg)
-    cmd = ["composer", "update", *pkgs, *(["--with-dependencies"] if with_deps else []), "--dry-run", "--no-scripts", "--no-plugins", "--no-interaction", "--no-audit",
-           "--no-progress", "--ignore-platform-reqs"]
+    pins = dict(pins or {})
+    cmd = ["composer", "update", *pkgs, *(["--with-dependencies"] if with_deps else []),
+           *[x for k, v in sorted(pins.items()) for x in ("--with", f"{k}:{v}")],
+           "--dry-run", "--no-scripts", "--no-plugins", "--no-interaction", "--no-audit", "--no-progress", "--ignore-platform-reqs"]
     info = {"command": " ".join(cmd) + "  (copie temporaire de composer.json/composer.lock de la branche)", "ok": False, "upgrades": [],
-            "nothing_to_modify": False, "error": None}
+            "installs": [], "removals": [], "pins": pins, "nothing_to_modify": False, "error": None}
     tmp = tempfile.mkdtemp(prefix="drupal-factory-dryrun-")
     try:
         Path(tmp, "composer.json").write_text(branch.json_text)
@@ -559,8 +570,7 @@ def composer_dry_run(branch, pkg, timeout=180, with_deps=False):
         env = dict(os.environ, COMPOSER_NO_INTERACTION="1", COMPOSER_ALLOW_SUPERUSER="1")
         r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=timeout, env=env, errors="replace")
         out = r.stdout + "\n" + r.stderr
-        for m in re.finditer(r"^\s*- (Upgrading|Downgrading) (\S+) \((\S+) => (\S+)\)", out, re.M):
-            info["upgrades"].append({"package": m.group(2), "from": m.group(3), "to": m.group(4)})
+        info.update(parse_lock_operations(out))
         info["nothing_to_modify"] = "Nothing to modify in lock file" in out
         info["ok"] = r.returncode == 0
         if r.returncode != 0:
@@ -574,6 +584,56 @@ def composer_dry_run(branch, pkg, timeout=180, with_deps=False):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return info
+
+
+def parse_lock_operations(out):
+    """Lock-file operations of a `composer update --dry-run` output. Only the part before "Installing dependencies from lock file"
+    counts: after it composer lists the whole vendor/ of the (empty) throwaway directory."""
+    head = out.split("Installing dependencies from lock file")[0]
+    res = {"upgrades": [], "installs": [], "removals": []}
+    for m in re.finditer(r"^\s*- (Upgrading|Downgrading) (\S+) \((\S+) => (\S+)\)", head, re.M):
+        res["upgrades"].append({"package": m.group(2), "from": m.group(3), "to": m.group(4)})
+    for m in re.finditer(r"^\s*- Locking (\S+) \((\S+)\)", head, re.M):
+        res["installs"].append({"package": m.group(1), "to": m.group(2)})
+    for m in re.finditer(r"^\s*- Removing (\S+) \((\S+)\)", head, re.M):
+        res["removals"].append({"package": m.group(1), "from": m.group(2)})
+    return res
+
+
+def simulate(branch, names, pins=None, with_deps=False):
+    """Dry-run on the pinned (lowest corrective) versions; when that resolution fails, the plain dry-run is run instead and the
+    failure of the pinned one is kept in `pin_failed` (never silent: the report says the pin did not hold)."""
+    pins = dict(pins or {})
+    if not pins:
+        return composer_dry_run(branch, names, with_deps=with_deps)
+    info = composer_dry_run(branch, names, with_deps=with_deps, pins=pins)
+    if info["ok"] or info["nothing_to_modify"]:
+        return info
+    plain = composer_dry_run(branch, names, with_deps=with_deps)
+    plain["pin_failed"] = {"pins": pins, "error": info.get("error")}
+    return plain
+
+
+def collateral_of(sim, own):
+    """Packages the simulation adds, removes or moves besides the packages of the action itself (`own`).
+    [{package, type: installed|upgraded|downgraded|removed, from, to, jump, major}]; `major` is a major jump of an existing package."""
+    out = []
+    if not sim or not (sim.get("ok") or sim.get("nothing_to_modify")):
+        return out
+    for u in sim.get("upgrades") or []:
+        if u["package"] in own:
+            continue
+        down = (vcmp(u["to"], u["from"]) or 0) < 0
+        jump = jump_kind(u["to"], u["from"]) if down else jump_kind(u["from"], u["to"])
+        out.append({"package": u["package"], "type": "downgraded" if down else "upgraded", "from": u["from"], "to": u["to"], "jump": jump,
+                    "major": jump == "majeur"})
+    for u in sim.get("installs") or []:
+        if u["package"] not in own:
+            out.append({"package": u["package"], "type": "installed", "from": None, "to": u["to"], "jump": None, "major": False})
+    for u in sim.get("removals") or []:
+        if u["package"] not in own:
+            out.append({"package": u["package"], "type": "removed", "from": u["from"], "to": None, "jump": None, "major": False})
+    return sorted(out, key=lambda c: (c["type"], c["package"]))
 
 
 def composer_show(branch, name, version=None, timeout=120):
@@ -716,13 +776,16 @@ def slug_of(pkg):
     return pkg.replace("/", "__")
 
 
+def branch_target(branch, pkg):
+    """Lowest version that fixes every advisory of `pkg` on this branch (None when there is none)."""
+    installed = (branch.pkgs.get(pkg) or {}).get("version")
+    return vmax([f for f in (fix_for(a["affected_versions"], installed) for a in branch.advisories.get(pkg, [])) if f])
+
+
 def triage_branch(branch, pkg, dry_run, lookup=False):
     advs = branch.advisories.get(pkg, [])
     installed = (branch.pkgs.get(pkg) or {}).get("version")
-    fixes = []
-    for a in advs:
-        fixes.append(fix_for(a["affected_versions"], installed))
-    target = vmax([f for f in fixes if f])
+    target = branch_target(branch, pkg)
     bounds = sorted({b for a in advs for b in all_fix_bounds(a["affected_versions"])}, key=lambda v: vparse(v) or ((0,), 0, 0))
     blocked = []
     if target:
@@ -731,12 +794,10 @@ def triage_branch(branch, pkg, dry_run, lookup=False):
                 blocked.append({"by": dep, "version": ver, "constraint": constraint})
     dr = None
     reachable = None
-    collateral = []
     if dry_run is not None:
         dr = dry_run
         if dr["ok"] or dr["nothing_to_modify"]:
             got = [u for u in dr["upgrades"] if u["package"] == pkg]
-            collateral = [u for u in dr["upgrades"] if u["package"] != pkg]
             if target:
                 reachable = bool(got) and (vcmp(got[0]["to"], target) or 0) >= 0
         elif dr.get("error"):
@@ -750,12 +811,19 @@ def triage_branch(branch, pkg, dry_run, lookup=False):
         unblock = {"list": un, "unresolved": unres}
         if un and not unres:
             names = sorted({u["package"] for u in un}) + [pkg]
-            unblock_dry = composer_dry_run(branch, names, with_deps=True)
+            pins = {u["package"]: pin_of(u["version"]) for u in un}
+            pins[pkg] = pin_of(target)
+            unblock_dry = simulate(branch, names, pins, with_deps=True)
             if unblock_dry["ok"] or unblock_dry["nothing_to_modify"]:
                 got = [x for x in unblock_dry["upgrades"] if x["package"] == pkg]
                 unblock["validated"] = bool(got) and (vcmp(got[0]["to"], target) or 0) >= 0
             else:
                 unblock["validated"] = None
+    # what the simulation moves besides the action's own packages: the one of the whole (composite) action when there is one
+    sim = unblock_dry if unblock_dry is not None and (unblock_dry["ok"] or unblock_dry["nothing_to_modify"]) else dr
+    own = {pkg} | {u["package"] for u in (unblock or {}).get("list") or []}
+    collateral = collateral_of(sim, own)
+    collateral_updates = [{"package": c["package"], "from": c["from"], "to": c["to"]} for c in collateral if c["type"] in ("upgraded", "downgraded")]
     return {
         "installed": installed,
         "target": target,
@@ -767,7 +835,10 @@ def triage_branch(branch, pkg, dry_run, lookup=False):
         "unblock_dry_run": unblock_dry,
         "dry_run": dr,
         "reachable": reachable,
-        "collateral_updates": collateral,
+        "collateral_updates": collateral_updates,
+        "collateral": collateral,
+        "pins": ((sim or {}).get("pins") or {}),
+        "pin_failed": (sim or {}).get("pin_failed"),
         "dev": bool((branch.pkgs.get(pkg) or {}).get("_dev")),
         "dev_installed": branch.deploy["dev_installed"],
     }
@@ -847,7 +918,8 @@ def risk_of_fix(grid, flags):
     med = [f for f in spec["medium_if"] if flags.get(f)]
     labels = {
         "major_jump": "saut de version majeure", "fix_blocked": "correctif bloqué par une contrainte", "local_patches": "patch local à rejouer",
-        "custom_usage": "API utilisée par le code custom", "minor_jump": "saut de version mineure", "collateral_updates": "le correctif met à jour d'autres paquets", "unblock_update": "le correctif exige aussi de mettre à jour le paquet parent qui le bloque",
+        "custom_usage": "API utilisée par le code custom", "minor_jump": "saut de version mineure", "collateral_updates": "le correctif met à jour d'autres paquets",
+        "collateral_added": "le correctif ajoute, retire ou rétrograde des paquets", "collateral_major": "le correctif fait un saut de version majeure sur un autre paquet", "unblock_update": "le correctif exige aussi de mettre à jour le paquet parent qui le bloque",
     }
     if high:
         return "high", [labels[f] for f in high + med]
@@ -899,10 +971,24 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
         patches = {r: branches[r].patches(pkg) for r in roles}
         collateral = {}
         for r in roles:
-            for u in per[r]["collateral_updates"]:
-                collateral.setdefault(u["package"], []).extend(branches[r].patches(u["package"]))
+            for u in per[r]["collateral"]:
+                if u["type"] != "installed":
+                    collateral.setdefault(u["package"], []).extend(branches[r].patches(u["package"]))
         collateral_patched = {k: v for k, v in collateral.items() if v}
         has_patches = any(patches[r] for r in roles) or bool(collateral_patched)
+        collateral_all = []
+        for r in roles:
+            for c in per[r]["collateral"]:
+                same = next((x for x in collateral_all if all(x[k] == c[k] for k in ("package", "type", "from", "to"))), None)
+                if same:
+                    same["branches"].append(r)
+                else:
+                    collateral_all.append(dict(c, branches=[r]))
+        pins_all, pin_failed = {}, []
+        for r in roles:
+            pins_all.update(per[r].get("pins") or {})
+            if per[r].get("pin_failed"):
+                pin_failed.append(dict(per[r]["pin_failed"], branch=r))
         # dependency chains (composer why equivalent, read from the lock)
         via = {}
         for r in roles:
@@ -955,6 +1041,8 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
             "local_patches": has_patches,
             "custom_usage": custom_usage,
             "collateral_updates": any(per[r]["collateral_updates"] for r in roles),
+            "collateral_added": any(c["type"] in ("installed", "removed", "downgraded") for c in collateral_all),
+            "collateral_major": any(c["major"] for c in collateral_all),
         }
         if target is None:
             flags["fix_blocked"] = True
@@ -986,10 +1074,13 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
             "id": f"update:{pkg}",
             "package": pkg,
             "slug": slug_of(pkg),
-            "command": _command(pkg, flags, unblock_with),
+            "command": _command(pkg, flags, unblock_with, pins_all),
             "packages": sorted({x["package"] for x in unblock_with}) + [pkg],
             "composite": bool(unblock_with),
             "unresolved_blockers": unresolved_all,
+            "pins": pins_all,
+            "pin_failed": pin_failed,
+            "collateral": collateral_all,
             "blocked_by": blocked_by,
             "unblock_with": unblock_with,
             "kind": kind,
@@ -1026,16 +1117,19 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
     return actions
 
 
-def _command(pkg, flags, unblocks):
+def _command(pkg, flags, unblocks, pins=None):
+    """The command of the action. `pins` (the lowest corrective versions the simulation validated) are written as temporary
+    `--with` constraints: without them composer picks the latest version the constraints allow, not the lowest fix."""
+    withs = "".join(f" --with {k}:{v}" for k, v in sorted((pins or {}).items()))
     if unblocks:
         names = sorted({u["package"] for u in unblocks}) + [pkg]
         wide = [u for u in unblocks if u.get("root_allows") is False]
         if wide:
             req = " ".join(f"{u['package']}:{u['constraint']}" for u in wide)
-            return (f"composer require {req} -W && composer update {' '.join(names)} --with-dependencies"
+            return (f"composer require {req} -W && composer update {' '.join(names)} --with-dependencies{withs}"
                     f"  (composer.json doit être élargi pour : {', '.join(u['package'] for u in wide)})")
-        return f"composer update {' '.join(names)} --with-dependencies"
-    return f"composer update {pkg}" + (" --with-dependencies" if flags["collateral_updates"] else "")
+        return f"composer update {' '.join(names)} --with-dependencies{withs}"
+    return f"composer update {pkg}" + (" --with-dependencies" if flags["collateral_updates"] else "") + withs
 
 
 def _via_status(grid, branches, roles, via, pkg, direct):
@@ -1066,6 +1160,14 @@ def _via_status(grid, branches, roles, via, pkg, direct):
 # ---------------------------------------------------------------------------------------------------------------
 # Verdict assembly: grid + targeted analysis + signature
 # ---------------------------------------------------------------------------------------------------------------
+COLLATERAL_FR = {"installed": "ajouté", "upgraded": "mis à jour", "downgraded": "rétrogradé", "removed": "retiré"}
+
+
+def collateral_text(c):
+    v = {"installed": f"{c['to']}", "removed": f"{c['from']}"}.get(c["type"], f"{c['from']} -> {c['to']}")
+    return f"{c['package']} {COLLATERAL_FR[c['type']]} ({v})" + (", saut majeur" if c.get("major") else "")
+
+
 def human_reasons(action, grid):
     t, g = action["triage"], action["grid"]
     sev = grid["severity_labels_fr"]
@@ -1095,6 +1197,15 @@ def human_reasons(action, grid):
             r.append(f"Patch(s) local(aux) sur {action['package']} ({role}) : {', '.join(p['path'] for p in pa)} : à vérifier après la mise à jour.")
     for k in t["collateral_patches"]:
         r.append(f"Le correctif met aussi à jour {k}, qui a des patchs locaux.")
+    if action.get("pins"):
+        r.append("Versions épinglées par la simulation (contrainte temporaire --with, composer.json intact) : "
+                 + ", ".join(f"{k} {v}" for k, v in sorted(action["pins"].items())) + " : la plus basse version corrective, pas la dernière publiée.")
+    for pf in action.get("pin_failed") or []:
+        r.append(f"La résolution épinglée ({', '.join(sorted(pf['pins']))}) a échoué sur {pf['branch']} : la simulation sans épingle est annoncée à la place ("
+                 + (pf.get("error") or "").splitlines()[0][:160] + ").")
+    cl = action.get("collateral") or []
+    if cl:
+        r.append("Effets collatéraux annoncés par la simulation : " + "; ".join(collateral_text(c) for c in cl) + ".")
     if action["jump"] == "majeur":
         r.append("Saut de version majeure : API potentiellement incompatible.")
     for b in action["blocked_by"]:
@@ -1146,6 +1257,13 @@ def human_reasons(action, grid):
     return r
 
 
+def sim_text(sim):
+    parts = [f"{x['package']} {x['from']} -> {x['to']}" for x in sim["upgrades"]]
+    parts += [f"+ {x['package']} {x['to']}" for x in sim.get("installs") or []]
+    parts += [f"- {x['package']} {x['from']}" for x in sim.get("removals") or []]
+    return ", ".join(parts) or "aucune modification"
+
+
 def evidence_of(action):
     """Evidence lines; a line that is identical on several branches is written once, tagged 'prod+current'."""
     t = action["triage"]
@@ -1167,11 +1285,11 @@ def evidence_of(action):
                 for c in u["checked"]), role)
         ud = p.get("unblock_dry_run")
         if ud:
-            ups = ", ".join(f"{x['package']} {x['from']} -> {x['to']}" for x in ud["upgrades"]) or "aucune modification"
+            ups = sim_text(ud)
             add("commande", f"{ud['command']} => " + (ups if (ud["ok"] or ud["nothing_to_modify"]) else f"échec : {ud['error']}"), role)
         dr = p["dry_run"]
         if dr:
-            ups = ", ".join(f"{u['package']} {u['from']} -> {u['to']}" for u in dr["upgrades"]) or "aucune modification"
+            ups = sim_text(dr)
             add("commande", f"{dr['command']} => " + (ups if (dr["ok"] or dr["nothing_to_modify"]) else f"échec : {dr['error']}"), role)
         for d in t["deploy"].get(role, {}).get("lines", []):
             add("fichier", f"{d['file']}:{d['line']} {d['text']}" + ("" if d["decisive"] else "  (CI ou script de dev : informatif, ne décide pas)"), role)
@@ -1626,7 +1744,8 @@ def cmd_run(args):
     if not args.no_dry_run:
         for role, b in branches.items():
             for pkg in sorted(b.advisories):
-                dry_runs[(role, pkg)] = composer_dry_run(b, pkg)
+                tgt = branch_target(b, pkg)
+                dry_runs[(role, pkg)] = simulate(b, pkg, {pkg: pin_of(tgt)} if tgt else None)
         failed = [f"{r}/{p}" for (r, p), d in dry_runs.items() if not d["ok"] and not d["nothing_to_modify"]]
         if failed:
             warnings.append("composer update --dry-run a échoué (réseau, contraintes ?) pour : " + ", ".join(failed) + ". Les conclusions sur le correctif atteignable viennent alors des contraintes du lock uniquement.")

@@ -408,6 +408,116 @@ class VerdictAndCacheTests(unittest.TestCase):
         moved = dict(sig, lock_sha={"prod": "0" * 64, "current": "1" * 64})
         self.assertIn("composer.lock", sa.signature_state(cached, moved, 7, NOW, GRID["_sha"]))
 
+    def consume_decision(self, keep_file=False):
+        """Writes a decision, merges it (cache signed with it); by default only the cache remains."""
+        acts, _ = self.verdicts()
+        ids = sorted(a["id"] for a in action_of(acts, "drupal/webform")["advisories"])
+        llm = Path(self.tmp.name, "security-audit", "llm")
+        llm.mkdir(parents=True, exist_ok=True)
+        (llm / "drupal__webform.exploration.json").write_text(json.dumps(exploration_for(acts)))
+        f = llm / "drupal__webform.decision.json"
+        f.write_text(json.dumps({"advisory_ids": ids, "level": "demain", "reasons": ["r"], "evidence": ["e"]}))
+        self.verdicts()
+        if not keep_file:
+            f.unlink()
+        return f
+
+    def webform(self):
+        acts, queue = self.verdicts()
+        return action_of(acts, "drupal/webform")["verdict"], queue
+
+    def test_cache_is_reused_without_any_change(self):
+        self.consume_decision()
+        v, queue = self.webform()
+        self.assertEqual((v["level"], v["source"], v["stale"]), ("demain", "analyse ciblée", None))
+        self.assertEqual(queue, [])
+
+    def test_cache_goes_stale_when_RULES_VERSION_changes(self):
+        self.consume_decision()
+        old = sa.RULES_VERSION
+        try:
+            sa.RULES_VERSION = old + 1
+            v, queue = self.webform()
+        finally:
+            sa.RULES_VERSION = old
+        self.assertEqual(v["source"], "grille")
+        self.assertIn("règles du plugin changées", v["stale"])
+        self.assertEqual([q["package"] for q in queue], ["drupal/webform"])
+
+    def test_cache_goes_stale_when_an_agent_prompt_changes(self):
+        agents = Path(self.tmp.name, "agents")
+        agents.mkdir()
+        for name in sa.RULES_AGENT_FILES:
+            (agents / name).write_text((sa.AGENTS_DIR / name).read_text())
+        old = sa.AGENTS_DIR
+        sa.AGENTS_DIR = agents
+        try:
+            self.consume_decision()
+            self.assertEqual(self.webform()[0]["source"], "analyse ciblée")  # unchanged prompts: reused
+            (agents / sa.RULES_AGENT_FILES[1]).write_text((agents / sa.RULES_AGENT_FILES[1]).read_text() + "\nnew rule\n")
+            v, queue = self.webform()
+        finally:
+            sa.AGENTS_DIR = old
+        self.assertEqual(v["source"], "grille")
+        self.assertIn("règles du plugin changées", v["stale"])
+        self.assertEqual(len(queue), 1)
+
+    def test_consumed_llm_file_is_archived_not_reused_when_the_rules_change(self):
+        f = self.consume_decision(keep_file=True)
+        old = sa.RULES_VERSION
+        try:
+            sa.RULES_VERSION = old + 1
+            v, queue = self.webform()
+        finally:
+            sa.RULES_VERSION = old
+        self.assertEqual(v["source"], "grille")
+        self.assertFalse(f.exists())
+        archived = list(Path(self.tmp.name, "security-audit", "history").glob("stale-*/llm/drupal__webform.decision.json"))
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(len(queue), 1)
+
+    def test_ttl_zero_means_no_cache(self):
+        self.consume_decision()
+        self.cfg["cache_ttl_days"] = 0
+        v, queue = self.webform()
+        self.assertEqual(v["source"], "grille")
+        self.assertIn("TTL à 0", v["stale"])
+        self.assertEqual(len(queue), 1)
+
+    def test_ttl_config_zero_is_kept_and_unset_means_default(self):
+        self.assertEqual(sa.load_cfg({"SECURITY_CACHE_TTL_DAYS": "0"})["cache_ttl_days"], 0)
+        self.assertIsNone(sa.load_cfg({})["cache_ttl_days"])
+        self.assertEqual(sa.load_cfg({"SECURITY_CACHE_TTL_DAYS": "3"})["cache_ttl_days"], 3)
+
+    def test_refresh_archives_the_old_state_in_history(self):
+        self.consume_decision(keep_file=True)
+        root = Path(self.tmp.name, "security-audit")
+        (root / "report.json").write_text("{}")
+        arch = sa.archive_state(root, NOW)
+        self.assertTrue(arch and Path(arch).parent == root / "history" and "refresh-20261210-120000" in arch)
+        self.assertTrue((Path(arch) / "llm" / "drupal__webform.decision.json").exists())
+        self.assertTrue((Path(arch) / "cache" / "actions" / "drupal__webform.json").exists())
+        self.assertTrue((Path(arch) / "report.json").exists())
+        self.assertFalse((root / "llm").exists())
+        self.assertFalse((root / "cache" / "actions").exists())
+        v, queue = self.webform()  # recomputed and requeued
+        self.assertEqual(v["source"], "grille")
+        self.assertTrue(v["provisional"])
+        self.assertEqual([q["package"] for q in queue], ["drupal/webform"])
+
+    def test_refresh_llm_keeps_first_seen_and_drops_explorations(self):
+        self.consume_decision(keep_file=True)
+        root = Path(self.tmp.name, "security-audit")
+        adv = sorted((root / "cache" / "advisories").glob("*.json"))
+        before = sa.read_json(adv[0])
+        arch = sa.archive_state(root, NOW, llm_only=True)
+        self.assertIn("refresh-llm-", arch)
+        after = sa.read_json(adv[0])
+        self.assertEqual(after["first_seen"], before["first_seen"])
+        self.assertIsNone(after["exploration"])
+        self.assertFalse((root / "llm").exists())
+        self.assertEqual(self.webform()[0]["source"], "grille")
+
     def test_report_exit_code_and_summary(self):
         acts, _ = self.verdicts()
         r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, [], [])

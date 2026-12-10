@@ -32,7 +32,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
+# Version of the verdict LOGIC of this file. INCREMENT IT whenever a change alters a verdict (triage, ceilings, raises, validation of the
+# analyses...): every cached verdict signed with another version is stale and recomputed. The prompts of the two analysis agents are
+# hashed too (see rules_sha), the grid has its own hash.
+RULES_VERSION = 1
 HERE = Path(__file__).resolve().parent
+AGENTS_DIR = HERE.parent / "agents"
+RULES_AGENT_FILES = ("drupal-security-explorer.md", "drupal-security-decider.md")
 DEFAULT_GRID = HERE.parent / "security-audit" / "verdict-grid.json"
 PLATFORM_RE = re.compile(r"^(php|hhvm|ext-.*|lib-.*|composer-plugin-api|composer-runtime-api|composer)$")
 
@@ -1359,10 +1365,24 @@ def evidence_of(action):
     return out
 
 
+def rules_sha(agents_dir=None):
+    """Signature of the plugin rules: RULES_VERSION + content of the explorer and decider prompts (they change the verdict)."""
+    d = Path(agents_dir or AGENTS_DIR)
+    parts = [f"rules:{RULES_VERSION}"]
+    for name in RULES_AGENT_FILES:
+        try:
+            parts.append(sha((d / name).read_text(encoding="utf-8")))
+        except OSError:
+            parts.append("missing")
+    return sha("|".join(parts))[:16]
+
+
 def action_signature(grid, action, branches, now):
     body = {
         "lock_sha": {r: branches[r].lock_sha for r in action["branches"]},
         "grid_sha": grid["_sha"],
+        "rules_sha": rules_sha(),
+        "rules_version": RULES_VERSION,
         "advisories_sha": sha(canon(sorted(a["id"] for a in action["advisories"])))[:16],
         "generated_at": iso(now),
     }
@@ -1374,7 +1394,7 @@ def sign(verdict_core, signature):
 
 
 def signature_state(cached, current_sig, ttl_days, now, grid_sha):
-    """'ok' when the cached verdict can be reused, else the reason why it is stale."""
+    """'ok' when the cached verdict can be reused, else the reason why it is stale. ttl_days: None = no age limit, 0 = no cache."""
     sig = cached.get("signature") or {}
     if cached.get("digest") != sign(cached.get("verdict_core"), sig):
         return "signature invalide (fichier de cache modifié)"
@@ -1384,11 +1404,15 @@ def signature_state(cached, current_sig, ttl_days, now, grid_sha):
         return "l'ensemble des avis a changé depuis le verdict"
     if sig.get("grid_sha") != grid_sha:
         return "la grille de verdict a changé depuis le verdict"
+    if sig.get("rules_sha") != current_sig.get("rules_sha"):
+        return "règles du plugin changées (version des règles ou prompts des agents) depuis le verdict"
+    if ttl_days is not None and ttl_days <= 0:
+        return "TTL à 0 : pas de cache"
     try:
         age = now - datetime.strptime(sig["generated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (KeyError, ValueError):
         return "date de signature illisible"
-    if age > timedelta(days=ttl_days):
+    if ttl_days is not None and age > timedelta(days=ttl_days):
         return f"verdict vieux de plus de {ttl_days} jours"
     return "ok"
 
@@ -1473,7 +1497,7 @@ def validate_llm(grid, kind, data, action, exploration=None, trusted_roles=None)
     return True, ""
 
 
-def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True):
+def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True, merge=False):
     """Fills action['verdict'], writes the cache and returns the queue of targeted analyses."""
     root = Path(state_dir) / "security-audit"
     queue = []
@@ -1489,6 +1513,17 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
         status_note = None
         refused = None
         llm = None
+        ttl = cfg["cache_ttl_days"]
+        cached_core = (cached or {}).get("verdict_core") or {}
+        if cached and cached_core.get("llm_decision") and not a["ignored"]:
+            # An llm/ file already consumed by a previous run (same decision as the cached one) is as stale as the cache: it carries no
+            # signature of its own. During `merge` the age is not judged (the files were just written by the analyses of this run).
+            st = signature_state(cached, sig, None if merge else ttl, now, grid["_sha"])
+            same = decision is not None and decision == cached_core["llm_decision"]
+            if st != "ok" and same:
+                archive_llm_files(root, a["slug"], now)
+                explore, decision = None, None
+                a["stale"] = st
         if a["ignored"]:
             verdict = {"level": "rien-a-faire-urgent", "source": "ignoré", "grid_level": g["level"], "provisional": False, "stale": None,
                        "reasons": [f"Paquet ignoré par le profil du projet : {a['ignored']}"] + reasons, "evidence": evidence}
@@ -1507,7 +1542,7 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                     refused = why
                     decision = None
             if decision is None and cached and use_llm:
-                st = signature_state(cached, sig, cfg["cache_ttl_days"], now, grid["_sha"])
+                st = signature_state(cached, sig, ttl, now, grid["_sha"])
                 if st == "ok" and (cached.get("verdict_core") or {}).get("llm_decision"):
                     decision = cached["verdict_core"]["llm_decision"]
                     explore = explore or (cached["verdict_core"] or {}).get("llm_exploration")
@@ -1582,6 +1617,50 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                            "last_seen": iso(now), "content_sha": sha(canon({k: adv[k] for k in ("title", "affected_versions", "severity_raw", "cve")}))[:16],
                            "exploration": (explore if explore and not a["ignored"] else old.get("exploration"))})
     return queue
+
+
+def archive_llm_files(root, slug, now):
+    """Moves the llm/ files of an action to history/stale-<date>/llm/ (nothing is deleted for good)."""
+    dest = Path(root) / "history" / f"stale-{now.strftime('%Y%m%d-%H%M%S')}" / "llm"
+    for f in sorted((Path(root) / "llm").glob(f"{slug}.*.json")):
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(f), str(dest / f.name))
+
+
+def archive_state(root, now, llm_only=False):
+    """--refresh / --refresh-llm: archives the previous state in history/<kind>-<date>/ and returns the archive path (None if empty).
+    --refresh moves cache/, llm/ and the last report; --refresh-llm moves llm/ and cache/actions/ (the decisions) and keeps
+    cache/advisories/ (first_seen) with its explorations stripped."""
+    root = Path(root)
+    dest = root / "history" / f"{'refresh-llm' if llm_only else 'refresh'}-{now.strftime('%Y%m%d-%H%M%S')}"
+    moved = []
+    def move(rel):
+        src = root / rel
+        if src.exists():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest / rel))
+            moved.append(rel)
+    move("llm")
+    move("cache/actions")
+    if llm_only:
+        adv = root / "cache" / "advisories"
+        if adv.exists():
+            (dest / "cache").mkdir(parents=True, exist_ok=True)
+            shutil.copytree(adv, dest / "cache" / "advisories")
+            moved.append("cache/advisories (copie)")
+            for f in adv.glob("*.json"):
+                d = read_json(f)
+                if d and d.get("exploration") is not None:
+                    d["exploration"] = None
+                    write_json(f, d)
+    else:
+        move("cache/advisories")
+        for name in ("report.json", "llm-queue.json"):
+            if (root / name).exists():
+                dest.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / name, dest / name)
+                moved.append(name + " (copie)")
+    return str(dest) if moved else None
 
 
 def llm_queue_item(grid, a, cached, root, trusted_roles=None):
@@ -1690,7 +1769,7 @@ def load_cfg(env=os.environ):
         "known_exploited": {x.strip() for x in re.split(r"[,\s]+", env.get("SECURITY_KNOWN_EXPLOITED") or "") if x.strip()},
         "fail_on": env.get("SECURITY_FAIL_ON") or "",
         "grid_file": env.get("SECURITY_GRID_FILE") or "",
-        "cache_ttl_days": int(env.get("SECURITY_CACHE_TTL_DAYS") or 0),
+        "cache_ttl_days": int(env["SECURITY_CACHE_TTL_DAYS"]) if (env.get("SECURITY_CACHE_TTL_DAYS") or "").strip().lstrip("-").isdigit() else None,
         "unblock_depth": int(env.get("SECURITY_UNBLOCK_DEPTH") or 0),
         "trusted_roles": [x for x in re.split(r"[,\s]+", env.get("SECURITY_TRUSTED_ROLES") or "") if x],
     }
@@ -1740,7 +1819,8 @@ def cmd_run(args):
     cfg = load_cfg()
     grid = load_grid(cfg["grid_file"] or None)
     cfg["fail_on"] = cfg["fail_on"] or grid.get("exit_code", {}).get("fail_on_level", "demain")
-    cfg["cache_ttl_days"] = cfg["cache_ttl_days"] or grid.get("cache", {}).get("ttl_days", 7)
+    if cfg["cache_ttl_days"] is None:  # unset: default of the grid (7); an explicit 0 means "no cache"
+        cfg["cache_ttl_days"] = grid.get("cache", {}).get("ttl_days", 7)
     cfg["unblock_depth"] = cfg["unblock_depth"] or grid.get("unblock", {}).get("max_depth", 3)
     if cfg["fail_on"] not in grid["levels"]:
         print(f"ERROR: SECURITY_FAIL_ON={cfg['fail_on']} is not a level of the grid ({', '.join(grid['levels'])})", file=sys.stderr)
@@ -1775,6 +1855,12 @@ def cmd_run(args):
             rel = None
         if rel is not None:
             warnings.append(f"Le dossier d'état {rel}/ n'est pas ignoré par git : ajoutez-le à .gitignore ou à .git/info/exclude (état local, ne se commite jamais).")
+
+    if args.refresh or args.refresh_llm:
+        arch = archive_state(out_dir, now, llm_only=not args.refresh)
+        notes.append(("--refresh" if args.refresh else "--refresh-llm") + " : "
+                     + (f"ancien état archivé dans {arch}" if arch else "rien à archiver (aucun état antérieur)")
+                     + (" ; cache et analyses ignorés, tout est recalculé et remis en file." if args.refresh else " ; analyses ciblées invalidées, le reste est gardé."))
 
     snap_path = out_dir / "snapshot.json"
     audits = {}
@@ -1817,7 +1903,7 @@ def cmd_run(args):
         notes.append("Simulation composer update --dry-run désactivée (--no-dry-run) : le correctif atteignable est déduit des contraintes du lock.")
 
     actions = build_actions(grid, branches, cfg, dry_runs, lookup=not args.no_dry_run)
-    queue = assemble_verdicts(grid, actions, branches, cfg, state, now, use_llm=not args.no_llm)
+    queue = assemble_verdicts(grid, actions, branches, cfg, state, now, use_llm=not args.no_llm, merge=args.reuse_snapshot)
     report = build_report(grid, branches, actions, cfg, now, warnings, notes)
     write_json(out_dir / "report.json", report)
     write_json(out_dir / "llm-queue.json", {"generated_at": iso(now), "items": queue})
@@ -1861,6 +1947,8 @@ def main(argv=None):
     r.add_argument("--no-dry-run", action="store_true")
     r.add_argument("--reuse-snapshot", action="store_true")
     r.add_argument("--no-llm", action="store_true")
+    r.add_argument("--refresh", action="store_true", help="ignore the verdict cache and llm/ files (archived in history/refresh-<date>/), recompute and requeue everything")
+    r.add_argument("--refresh-llm", action="store_true", help="invalidate only the targeted analyses (archived), keep the rest")
     r.set_defaults(fn=cmd_run)
     c = sub.add_parser("check-grid")
     c.set_defaults(fn=cmd_check_grid)

@@ -2,8 +2,11 @@
 #
 # Security auditor of the Composer dependencies (read only). One line per "update action", a verdict per action.
 #
-# Usage: security-audit.sh run   [--no-dry-run] [--no-llm]   collect (composer audit on the production branch and the
+# Usage: security-audit.sh run   [--no-dry-run] [--no-llm] [--refresh|--refresh-llm]   collect (composer audit on the production branch and the
 #                                                            current branch), triage, report.json + report.html
+#                                                            --refresh: ignore the verdict cache and llm/ files, recompute and requeue
+#                                                            everything (old state archived in history/refresh-<date>/);
+#                                                            --refresh-llm: invalidate only the targeted analyses (archived)
 #        security-audit.sh merge [--no-llm]                  same, from the saved snapshot (no composer audit again):
 #                                                            use it after the targeted analyses wrote their files
 #        security-audit.sh grid                              validate the verdict grid
@@ -48,6 +51,9 @@ case "${1:-}" in
   run|merge)
     mode="$1"; shift
     args=()
+    case " $* " in *" --refresh "*|*" --refresh-llm "*)
+      [ "$mode" = merge ] && { echo "ERROR: --refresh/--refresh-llm only with 'run' (merge would archive the files of the analyses it must read)." >&2; exit 2; } ;;
+    esac
     [ "$mode" = merge ] && args+=(--reuse-snapshot)
     emit implementing "Audit de sécurité : collecte et tri ($mode)"
     out="$(python3 -I "$HERE/security_audit.py" run "${args[@]}" "$@")"; rc=$?
@@ -65,5 +71,5 @@ case "${1:-}" in
   path)
     case "$STATE_DIR" in /*) echo "$STATE_DIR/security-audit" ;; *) echo "$REPO_ROOT/$STATE_DIR/security-audit" ;; esac ;;
   *)
-    sed -n '3,14p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+    sed -n '3,18p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

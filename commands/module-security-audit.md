@@ -1,6 +1,6 @@
 ---
 description: Audit the Composer dependencies for security advisories (read only), one verdict per update action, static HTML report.
-argument-hint: "[--no-llm] [--no-dry-run]"
+argument-hint: "[--no-llm] [--no-dry-run] [--refresh | --refresh-llm]"
 allowed-tools: Bash, Read, Agent
 ---
 
@@ -9,7 +9,11 @@ change, no database, no `composer update` for real. Everything is written under 
 anything (the command must also run unattended, for example `claude -p "/drupal-factory:module-security-audit"` from a cron job):
 decide from the profile and the defaults, and report what you could not do.
 
-Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dry-run`: skip the `composer update --dry-run` simulations).
+Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dry-run`: skip the `composer update --dry-run` simulations;
+`--refresh`: ignore the verdict cache and the existing `llm/` files, recompute everything and requeue the targeted analysis of every eligible action, the previous state being archived (never deleted) in `STATE_DIR/security-audit/history/refresh-<date>/`;
+`--refresh-llm`: invalidate only the targeted analyses (archived the same way), keep the rest). Use `--refresh` after changing the plugin rules or the agent prompts if you do not want to wait for the automatic invalidation (the cache signature already covers the grid, `RULES_VERSION` and the explorer/decider prompts), never move `cache/` or `llm/` by hand.
+`SECURITY_CACHE_TTL_DAYS=0` means "no cache".
+Pass `--refresh`/`--refresh-llm` to the `run` of step 1 only, never to the `merge` of step 3.
 
 1. **Deterministic stage (no LLM).** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh run $ARGUMENTS` and keep its exit
    code. It runs `composer audit` on the production branch (`PROD_BRANCH`, detected main/master when unset) and on the current branch

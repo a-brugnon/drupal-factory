@@ -1,0 +1,561 @@
+{
+ "id": "update:web-token/jwt-library",
+ "package": "web-token/jwt-library",
+ "slug": "web-token__jwt-library",
+ "command": "composer update web-token/jwt-library --with web-token/jwt-library:~4.2.10",
+ "packages": [
+  "web-token/jwt-library"
+ ],
+ "composite": false,
+ "unresolved_blockers": [],
+ "pins": {
+  "web-token/jwt-library": "~4.2.10"
+ },
+ "pin_failed": [],
+ "collateral": [],
+ "blocked_by": [],
+ "unblock_with": [],
+ "kind": "library",
+ "scope": "both",
+ "branches": [
+  "prod",
+  "current"
+ ],
+ "before_merge": false,
+ "only_prod": false,
+ "dev": false,
+ "dev_installed": "n/a",
+ "installed": {
+  "prod": "4.2.6",
+  "current": "4.2.6"
+ },
+ "target": "4.2.10",
+ "fix_bounds": [
+  "4.2.9",
+  "4.2.10",
+  "4.3.1"
+ ],
+ "jump": "patch",
+ "advisory_count": 2,
+ "severity_max": "unknown",
+ "classes": [
+  "access-bypass",
+  "dos"
+ ],
+ "advisories": [
+  {
+   "id": "PKSA-jdx3-g8fs-b4gf",
+   "title": "Without GMP, PS256/PS384/PS512 verification and RSA-OAEP/RSA1_5 decryption cost seconds to minutes of CPU per forged token, with the application's own keys",
+   "cve": null,
+   "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-47cp-rxmj-fwr5",
+   "reported_at": "2026-11-29T09:53:23+00:00",
+   "affected_versions": "<4.2.9",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "access-bypass",
+    "dos"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-y3xw-khw2-xjb1",
+   "title": "Denial of service through the shared headers of a general JSON JWE processed again for each recipient",
+   "cve": null,
+   "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-9wrh-rc32-f9pr",
+   "reported_at": "2026-12-04T08:34:21+00:00",
+   "affected_versions": "<4.2.10|>=4.3.0,<4.3.1",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "dos"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  }
+ ],
+ "per_branch": {
+  "prod": {
+   "installed": "4.2.6",
+   "target": "4.2.10",
+   "fix_bounds": [
+    "4.2.9",
+    "4.2.10",
+    "4.3.1"
+   ],
+   "jump": "patch",
+   "advisory_ids": [
+    "PKSA-y3xw-khw2-xjb1",
+    "PKSA-jdx3-g8fs-b4gf"
+   ],
+   "blocked_by": [],
+   "unblock": null,
+   "unblock_dry_run": null,
+   "dry_run": {
+    "command": "composer update web-token/jwt-library --with web-token/jwt-library:~4.2.10 --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [
+     {
+      "package": "web-token/jwt-library",
+      "from": "4.2.6",
+      "to": "4.2.10"
+     }
+    ],
+    "installs": [],
+    "removals": [],
+    "pins": {
+     "web-token/jwt-library": "~4.2.10"
+    },
+    "nothing_to_modify": false,
+    "error": null
+   },
+   "reachable": true,
+   "collateral_updates": [],
+   "collateral": [],
+   "pins": {
+    "web-token/jwt-library": "~4.2.10"
+   },
+   "pin_failed": null,
+   "dev": false,
+   "dev_installed": "no"
+  },
+  "current": {
+   "installed": "4.2.6",
+   "target": "4.2.10",
+   "fix_bounds": [
+    "4.2.9",
+    "4.2.10",
+    "4.3.1"
+   ],
+   "jump": "patch",
+   "advisory_ids": [
+    "PKSA-y3xw-khw2-xjb1",
+    "PKSA-jdx3-g8fs-b4gf"
+   ],
+   "blocked_by": [],
+   "unblock": null,
+   "unblock_dry_run": null,
+   "dry_run": {
+    "command": "composer update web-token/jwt-library --with web-token/jwt-library:~4.2.10 --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [
+     {
+      "package": "web-token/jwt-library",
+      "from": "4.2.6",
+      "to": "4.2.10"
+     }
+    ],
+    "installs": [],
+    "removals": [],
+    "pins": {
+     "web-token/jwt-library": "~4.2.10"
+    },
+    "nothing_to_modify": false,
+    "error": null
+   },
+   "reachable": true,
+   "collateral_updates": [],
+   "collateral": [],
+   "pins": {
+    "web-token/jwt-library": "~4.2.10"
+   },
+   "pin_failed": null,
+   "dev": false,
+   "dev_installed": "no"
+  }
+ },
+ "triage": {
+  "scope_note": "paquet de production (require) transitif",
+  "drupal_enabled": null,
+  "enabled_modules": [],
+  "enabled_why": "paquet PHP, pas un module Drupal",
+  "custom_usage": {
+   "prod": {
+    "hit_count": 9,
+    "files": [
+     "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php"
+    ],
+    "hits": [
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      8,
+      "use Jose\\Component\\Core\\AlgorithmManager;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      9,
+      "use Jose\\Component\\Core\\JWK;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      10,
+      "use Jose\\Component\\KeyManagement\\JWKFactory;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      11,
+      "use Jose\\Component\\Signature\\Algorithm\\HS256;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      12,
+      "use Jose\\Component\\Signature\\Algorithm\\RS256;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      13,
+      "use Jose\\Component\\Signature\\JWSBuilder;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      14,
+      "use Jose\\Component\\Signature\\Serializer\\CompactSerializer;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      35,
+      "* @param list<\\Jose\\Component\\Core\\JWK>|null $keys"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      63,
+      "* @param array{key?: \\Jose\\Component\\Core\\JWK, alg?: string, kid?: string} $options"
+     ]
+    ],
+    "config_object_count": 0,
+    "config_objects": []
+   },
+   "current": {
+    "hit_count": 9,
+    "files": [
+     "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php"
+    ],
+    "hits": [
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      8,
+      "use Jose\\Component\\Core\\AlgorithmManager;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      9,
+      "use Jose\\Component\\Core\\JWK;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      10,
+      "use Jose\\Component\\KeyManagement\\JWKFactory;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      11,
+      "use Jose\\Component\\Signature\\Algorithm\\HS256;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      12,
+      "use Jose\\Component\\Signature\\Algorithm\\RS256;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      13,
+      "use Jose\\Component\\Signature\\JWSBuilder;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      14,
+      "use Jose\\Component\\Signature\\Serializer\\CompactSerializer;"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      35,
+      "* @param list<\\Jose\\Component\\Core\\JWK>|null $keys"
+     ],
+     [
+      "web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php",
+      63,
+      "* @param array{key?: \\Jose\\Component\\Core\\JWK, alg?: string, kid?: string} $options"
+     ]
+    ],
+    "config_object_count": 0,
+    "config_objects": []
+   }
+  },
+  "patches": {
+   "prod": [],
+   "current": []
+  },
+  "collateral_patches": {},
+  "chains": {
+   "prod": {
+    "facile-it/php-jose-verifier": [
+     "facile-it/php-jose-verifier",
+     "web-token/jwt-library"
+    ],
+    "facile-it/php-openid-client": [
+     "facile-it/php-openid-client",
+     "web-token/jwt-library"
+    ]
+   },
+   "current": {
+    "facile-it/php-jose-verifier": [
+     "facile-it/php-jose-verifier",
+     "web-token/jwt-library"
+    ],
+    "facile-it/php-openid-client": [
+     "facile-it/php-openid-client",
+     "web-token/jwt-library"
+    ]
+   }
+  },
+  "blocker_usage": {},
+  "blocker_patches": {},
+  "via_active": true,
+  "via_notes": [
+   "prod: facile-it/php-jose-verifier -> web-token/jwt-library (utilisé dans le code custom)",
+   "prod: facile-it/php-openid-client -> web-token/jwt-library (utilisé dans le code custom)",
+   "current: facile-it/php-jose-verifier -> web-token/jwt-library (utilisé dans le code custom)",
+   "current: facile-it/php-openid-client -> web-token/jwt-library (utilisé dans le code custom)"
+  ],
+  "deploy": {
+   "prod": {
+    "dev_installed": "no",
+    "lines": [
+     {
+      "file": "iac/Makefile",
+      "line": 11,
+      "text": "docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev",
+      "no_dev": true,
+      "decisive": true
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 121,
+      "text": "- composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 172,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 313,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 60,
+      "text": "step \"composer install\"",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 61,
+      "text": "quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }",
+      "no_dev": false,
+      "decisive": false
+     }
+    ]
+   },
+   "current": {
+    "dev_installed": "no",
+    "lines": [
+     {
+      "file": "iac/Makefile",
+      "line": 11,
+      "text": "docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev",
+      "no_dev": true,
+      "decisive": true
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 121,
+      "text": "- composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 172,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 313,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 60,
+      "text": "step \"composer install\"",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 61,
+      "text": "quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }",
+      "no_dev": false,
+      "decisive": false
+     }
+    ]
+   }
+  },
+  "fix_flags": {
+   "major_jump": false,
+   "minor_jump": false,
+   "unblock_update": false,
+   "parents_major_jump": false,
+   "parents_custom_usage": false,
+   "parents_local_patches": false,
+   "fix_blocked": false,
+   "local_patches": false,
+   "custom_usage": true,
+   "collateral_updates": false,
+   "collateral_added": false,
+   "collateral_major": false
+  },
+  "fix_risk": "medium",
+  "fix_risk_reasons": [
+   "API utilisée par le code custom"
+  ],
+  "ambiguous": true,
+  "known_exploited": [],
+  "watched": null
+ },
+ "grid": {
+  "base_level": "next-week",
+  "level": "next-week",
+  "uncapped_level": "next-week",
+  "adjustments": [],
+  "ceiling": null,
+  "needs": {
+   "decide": false,
+   "explore": false
+  }
+ },
+ "ignored": null,
+ "verdict": {
+  "level": "next-week",
+  "source": "grid",
+  "grid_level": "next-week",
+  "provisional": false,
+  "stale": null,
+  "reasons": [
+   "Gravité maximale : Inconnue (Without GMP, PS256/PS384/PS512 verification and RSA-OAEP/RSA1_5 decryption cost seconds to minutes of CPU per forged token, with the application's own keys). Gravité lue dans aucune source (ni champ composer ni titre) : traitée comme inconnue.",
+   "2 avis, un seul correctif : composer update web-token/jwt-library --with web-token/jwt-library:~4.2.10 vers 4.2.10 (correctifs publiés : 4.2.9, 4.2.10, 4.3.1).",
+   "paquet de production (require) transitif.",
+   "Usage dans le code custom sur prod : 9 occurrence(s) dans 1 fichier(s).",
+   "Usage dans le code custom sur current : 9 occurrence(s) dans 1 fichier(s).",
+   "Chaîne de dépendance : prod: facile-it/php-jose-verifier -> web-token/jwt-library (utilisé dans le code custom) ; prod: facile-it/php-openid-client -> web-token/jwt-library (utilisé dans le code custom) ; current: facile-it/php-jose-verifier -> web-token/jwt-library (utilisé dans le code custom).",
+   "Versions épinglées par la simulation (contrainte temporaire --with, composer.json intact) : web-token/jwt-library ~4.2.10 : la plus basse version corrective, pas la dernière publiée.",
+   "Risque du correctif : medium (API utilisée par le code custom).",
+   "Niveau de base Semaine prochaine (gravité Inconnue), niveau de la grille : Semaine prochaine."
+  ],
+  "evidence": [
+   {
+    "kind": "commande",
+    "detail": "composer audit --locked --format=json (par branche, sur une copie de composer.json/composer.lock lue avec git show)"
+   },
+   {
+    "kind": "valeur",
+    "detail": "[prod+current] version installée 4.2.6, correctif 4.2.10, saut correctif"
+   },
+   {
+    "kind": "chaîne",
+    "detail": "[prod+current] composer why (lu dans le lock) facile-it/php-jose-verifier -> web-token/jwt-library"
+   },
+   {
+    "kind": "chaîne",
+    "detail": "[prod+current] composer why (lu dans le lock) facile-it/php-openid-client -> web-token/jwt-library"
+   },
+   {
+    "kind": "commande",
+    "detail": "[prod+current] composer update web-token/jwt-library --with web-token/jwt-library:~4.2.10 --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche) => web-token/jwt-library 4.2.6 -> 4.2.10"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] iac/Makefile:11 docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:121 - composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:172 - composer install --no-interaction --no-progress --prefer-dist  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:313 - composer install --no-interaction --no-progress --prefer-dist  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] scripts/post-pull-sync.sh:60 step \"composer install\"  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] scripts/post-pull-sync.sh:61 quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "paquet PHP, pas un module Drupal => aucun module correspondant"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:8 use Jose\\Component\\Core\\AlgorithmManager;"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:9 use Jose\\Component\\Core\\JWK;"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:10 use Jose\\Component\\KeyManagement\\JWKFactory;"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:11 use Jose\\Component\\Signature\\Algorithm\\HS256;"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:12 use Jose\\Component\\Signature\\Algorithm\\RS256;"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] web/modules/custom/web_smith_auth/tests/src/Traits/OidcStubIdentityProviderTrait.php:13 use Jose\\Component\\Signature\\JWSBuilder;"
+   }
+  ],
+  "critical_checks": [],
+  "label": "Semaine prochaine",
+  "signature": {
+   "lock_sha": {
+    "prod": "de6d749db322a1f269c1fa73b4bac0eedb91bbd432b94336a7f7825912661080",
+    "current": "de6d749db322a1f269c1fa73b4bac0eedb91bbd432b94336a7f7825912661080"
+   },
+   "grid_sha": "40814672d040e4f1",
+   "advisories_sha": "c0b859dd1860e54e",
+   "generated_at": "2026-12-10T10:22:17Z",
+   "digest": "5a079da2be8afeb2416d90d9e3285e75"
+  }
+ }
+}

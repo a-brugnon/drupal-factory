@@ -2,6 +2,7 @@
 # Usage: jira.sh <TICKET> <subcommand> [arg]
 #   get | raw | transitions | children | assign | sprint | go <transition-id> | to <status-name>
 #   create <payload.json> | link <payload.json> | unlink <link-id>   (for these three, <TICKET> is ignored)
+#   comment <text-file> (plain text added as a comment) | block (transition named JIRA_STATUS_BLOCKED, default "Blocked", whatever the workflow order)
 # children: the epic's children, one "KEY<TAB>STATUS<TAB>SUMMARY" line each, found as JIRA_EPIC_CHILDREN
 #   of the project profile says ("parent", or "link:<link type name>").
 # Exit: 0 ok, 2 usage, 3 refused (sprint: not exactly one active sprint or no scrum board),
@@ -12,15 +13,15 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/profile.sh"
 
 usage() {
-  echo "usage: $0 <TICKET> get|raw|transitions|children|assign|sprint|go <id>|to <status>|create <file>|link <file>|unlink <id>" >&2
+  echo "usage: $0 <TICKET> get|raw|transitions|children|assign|sprint|go <id>|to <status>|create <file>|link <file>|unlink <id>|comment <file>|block" >&2
   exit 2
 }
 [ "$#" -ge 2 ] || usage
 T="$1"; CMD="$2"; ARG="${3:-}"
 case "$CMD" in
-  get|raw|transitions|children|assign|sprint) ;;
+  get|raw|transitions|children|assign|sprint|block) ;;
   go|to|unlink) [ -n "$ARG" ] || usage ;;
-  create|link) [ -f "$ARG" ] || { echo "ERROR: payload file '$ARG' not found" >&2; exit 2; } ;;
+  create|link|comment) [ -f "$ARG" ] || { echo "ERROR: payload file '$ARG' not found" >&2; exit 2; } ;;
   *) echo "ERROR: unknown subcommand '$CMD'" >&2; usage ;;
 esac
 command -v jq >/dev/null || { echo "ERROR: jq is required" >&2; exit 2; }
@@ -133,6 +134,16 @@ print(ahead[0]['id'] if ahead else '')" "$ORDER" "$ARG" "$CUR")
   create)
     call POST "/rest/api/3/issue" -d @"$ARG"
     printf '%s\n' "$BODY" ;;
+  comment)
+    PAYLOAD=$(jq -Rs '{body:{type:"doc",version:1,content:[{type:"paragraph",content:[{type:"text",text:.}]}]}}' "$ARG")
+    call POST "/rest/api/3/issue/$T/comment" -d "$PAYLOAD"
+    echo "$CODE" ;;
+  block)
+    call GET "/rest/api/3/issue/$T/transitions"
+    TID=$(printf '%s' "$BODY" | jq -r --arg n "${JIRA_STATUS_BLOCKED:-Blocked}" '[.transitions[] | select((.to.name | ascii_downcase) == ($n | ascii_downcase))][0].id // empty')
+    [ -n "$TID" ] || { echo "ERROR: no transition to '${JIRA_STATUS_BLOCKED:-Blocked}' from the current status of $T" >&2; exit 4; }
+    call POST "/rest/api/3/issue/$T/transitions" -d "{\"transition\":{\"id\":\"$TID\"}}"
+    echo "$CODE" ;;
   link)
     call POST "/rest/api/3/issueLink" -d @"$ARG"
     echo "$CODE" ;;

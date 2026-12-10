@@ -1,0 +1,845 @@
+{
+ "id": "update:phpmailer/phpmailer",
+ "package": "phpmailer/phpmailer",
+ "slug": "phpmailer__phpmailer",
+ "command": "composer update drupal/smtp phpmailer/phpmailer --with-dependencies",
+ "packages": [
+  "drupal/smtp",
+  "phpmailer/phpmailer"
+ ],
+ "composite": true,
+ "unresolved_blockers": [],
+ "blocked_by": [
+  {
+   "by": "drupal/smtp",
+   "version": "1.4.0",
+   "constraint": "^6.1.7"
+  }
+ ],
+ "unblock_with": [
+  {
+   "package": "drupal/smtp",
+   "installed": "1.4.0",
+   "version": "1.5.0",
+   "constraint": "^1.5",
+   "unblocks": "phpmailer/phpmailer",
+   "depth": 1,
+   "requires_target": "^7.4.0 || ^6.6.3",
+   "root_constraint": "^1.4",
+   "root_allows": true,
+   "jump": "minor",
+   "candidates": [
+    {
+     "version": "1.5.0",
+     "requires_target": "^7.4.0 || ^6.6.3",
+     "allows_fix": true,
+     "core_constraint": "^9.5 || ^10 || ^11",
+     "core_ok": true,
+     "php_constraint": ">=8.1",
+     "php_ok": true,
+     "conflicts": [],
+     "eligible": true
+    },
+    {
+     "version": "1.6.0",
+     "requires_target": "^7.4.0",
+     "allows_fix": true,
+     "core_constraint": "^10.3 || ^11 || ^12",
+     "core_ok": true,
+     "php_constraint": null,
+     "php_ok": true,
+     "conflicts": [],
+     "eligible": true
+    }
+   ],
+   "checked": [
+    {
+     "version": "1.5.0",
+     "requires_target": "^7.4.0 || ^6.6.3",
+     "allows_fix": true,
+     "core_constraint": "^9.5 || ^10 || ^11",
+     "core_ok": true,
+     "php_constraint": ">=8.1",
+     "php_ok": true,
+     "conflicts": [],
+     "eligible": true
+    },
+    {
+     "version": "1.6.0",
+     "requires_target": "^7.4.0",
+     "allows_fix": true,
+     "core_constraint": "^10.3 || ^11 || ^12",
+     "core_ok": true,
+     "php_constraint": null,
+     "php_ok": true,
+     "conflicts": [],
+     "eligible": true
+    }
+   ],
+   "validated_by_dry_run": true,
+   "branches": [
+    "prod",
+    "current"
+   ]
+  }
+ ],
+ "kind": "library",
+ "scope": "both",
+ "branches": [
+  "prod",
+  "current"
+ ],
+ "before_merge": false,
+ "only_prod": false,
+ "dev": false,
+ "dev_installed": "n/a",
+ "installed": {
+  "prod": "v6.12.0",
+  "current": "v6.12.0"
+ },
+ "target": "7.4.0",
+ "fix_bounds": [
+  "7.4.0"
+ ],
+ "jump": "major",
+ "advisory_count": 8,
+ "severity_max": "unknown",
+ "classes": [
+  "dos",
+  "injection",
+  "other"
+ ],
+ "advisories": [
+  {
+   "id": "PKSA-21th-zvqq-b2bv",
+   "title": "PHPMailer will read any additional data in the input buffer after a TLS session is started with STARTTLS, which can result in the excess data appearing inside the TLS tunnel",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "other"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-2r9k-94qj-6kdr",
+   "title": "Backslashes in attachment filenames are not escaped",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "other"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-51px-gtvc-vk5w",
+   "title": "Possible address injection when using SMTPUTF8 with non-SMTP mailers (e.g. mail())",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": ">=6.10.0,<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "injection"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-56fq-xq4n-gc7r",
+   "title": "The DKIM_selector, DKIM_domain, and DKIM_identity properties are not validated, permitting header injection",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "injection"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-6c61-wy13-fpmh",
+   "title": "The html2text() method is vulnerable to ReDoS due to possible catastrophic backtracking in the pattern used to strip HTML tags.",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "dos"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-b33s-bn63-h4tb",
+   "title": "The Priority property is not validated, permitting header injection",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "injection"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-bh9d-34gq-tsdz",
+   "title": "The type property is not sufficiently validated, permitting header injection in MIME sub-parts",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "injection"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  },
+  {
+   "id": "PKSA-myn3-jcvj-22v7",
+   "title": "Punycoded IDN addresses malformed due to using a mismatched CharSet could allow additional attacker-provided addresses to be used for sending",
+   "cve": null,
+   "link": "https://github.com/PHPMailer/PHPMailer/releases/tag/v7.4.0",
+   "reported_at": "2026-12-04T00:00:00+00:00",
+   "affected_versions": "<7.4.0",
+   "severity_raw": null,
+   "severity": "unknown",
+   "severity_from": "aucune",
+   "classes": [
+    "other"
+   ],
+   "branches": [
+    "prod",
+    "current"
+   ]
+  }
+ ],
+ "per_branch": {
+  "prod": {
+   "installed": "v6.12.0",
+   "target": "7.4.0",
+   "fix_bounds": [
+    "7.4.0"
+   ],
+   "jump": "major",
+   "advisory_ids": [
+    "PKSA-b33s-bn63-h4tb",
+    "PKSA-21th-zvqq-b2bv",
+    "PKSA-51px-gtvc-vk5w",
+    "PKSA-myn3-jcvj-22v7",
+    "PKSA-2r9k-94qj-6kdr",
+    "PKSA-6c61-wy13-fpmh",
+    "PKSA-bh9d-34gq-tsdz",
+    "PKSA-56fq-xq4n-gc7r"
+   ],
+   "blocked_by": [
+    {
+     "by": "drupal/smtp",
+     "version": "1.4.0",
+     "constraint": "^6.1.7"
+    }
+   ],
+   "unblock": {
+    "list": [
+     {
+      "package": "drupal/smtp",
+      "installed": "1.4.0",
+      "version": "1.5.0",
+      "constraint": "^1.5",
+      "unblocks": "phpmailer/phpmailer",
+      "depth": 1,
+      "requires_target": "^7.4.0 || ^6.6.3",
+      "root_constraint": "^1.4",
+      "root_allows": true,
+      "jump": "minor",
+      "candidates": [
+       {
+        "version": "1.5.0",
+        "requires_target": "^7.4.0 || ^6.6.3",
+        "allows_fix": true,
+        "core_constraint": "^9.5 || ^10 || ^11",
+        "core_ok": true,
+        "php_constraint": ">=8.1",
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       },
+       {
+        "version": "1.6.0",
+        "requires_target": "^7.4.0",
+        "allows_fix": true,
+        "core_constraint": "^10.3 || ^11 || ^12",
+        "core_ok": true,
+        "php_constraint": null,
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       }
+      ],
+      "checked": [
+       {
+        "version": "1.5.0",
+        "requires_target": "^7.4.0 || ^6.6.3",
+        "allows_fix": true,
+        "core_constraint": "^9.5 || ^10 || ^11",
+        "core_ok": true,
+        "php_constraint": ">=8.1",
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       },
+       {
+        "version": "1.6.0",
+        "requires_target": "^7.4.0",
+        "allows_fix": true,
+        "core_constraint": "^10.3 || ^11 || ^12",
+        "core_ok": true,
+        "php_constraint": null,
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       }
+      ]
+     }
+    ],
+    "unresolved": [],
+    "validated": true
+   },
+   "unblock_dry_run": {
+    "command": "composer update drupal/smtp phpmailer/phpmailer --with-dependencies --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [
+     {
+      "package": "drupal/smtp",
+      "from": "1.4.0",
+      "to": "1.6.0"
+     },
+     {
+      "package": "guzzlehttp/guzzle",
+      "from": "7.17.2",
+      "to": "7.17.5"
+     },
+     {
+      "package": "guzzlehttp/psr7",
+      "from": "2.13.6",
+      "to": "2.13.7"
+     },
+     {
+      "package": "phpmailer/phpmailer",
+      "from": "v6.12.0",
+      "to": "v7.5.0"
+     },
+     {
+      "package": "symfony/polyfill-intl-grapheme",
+      "from": "v1.43.3",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-mbstring",
+      "from": "v1.43.3",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-php83",
+      "from": "v1.43.0",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-php86",
+      "from": "v1.43.0",
+      "to": "v1.44.1"
+     }
+    ],
+    "nothing_to_modify": false,
+    "error": null
+   },
+   "dry_run": {
+    "command": "composer update phpmailer/phpmailer --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [],
+    "nothing_to_modify": true,
+    "error": null
+   },
+   "reachable": false,
+   "collateral_updates": [],
+   "dev": false,
+   "dev_installed": "no"
+  },
+  "current": {
+   "installed": "v6.12.0",
+   "target": "7.4.0",
+   "fix_bounds": [
+    "7.4.0"
+   ],
+   "jump": "major",
+   "advisory_ids": [
+    "PKSA-b33s-bn63-h4tb",
+    "PKSA-21th-zvqq-b2bv",
+    "PKSA-51px-gtvc-vk5w",
+    "PKSA-myn3-jcvj-22v7",
+    "PKSA-2r9k-94qj-6kdr",
+    "PKSA-6c61-wy13-fpmh",
+    "PKSA-bh9d-34gq-tsdz",
+    "PKSA-56fq-xq4n-gc7r"
+   ],
+   "blocked_by": [
+    {
+     "by": "drupal/smtp",
+     "version": "1.4.0",
+     "constraint": "^6.1.7"
+    }
+   ],
+   "unblock": {
+    "list": [
+     {
+      "package": "drupal/smtp",
+      "installed": "1.4.0",
+      "version": "1.5.0",
+      "constraint": "^1.5",
+      "unblocks": "phpmailer/phpmailer",
+      "depth": 1,
+      "requires_target": "^7.4.0 || ^6.6.3",
+      "root_constraint": "^1.4",
+      "root_allows": true,
+      "jump": "minor",
+      "candidates": [
+       {
+        "version": "1.5.0",
+        "requires_target": "^7.4.0 || ^6.6.3",
+        "allows_fix": true,
+        "core_constraint": "^9.5 || ^10 || ^11",
+        "core_ok": true,
+        "php_constraint": ">=8.1",
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       },
+       {
+        "version": "1.6.0",
+        "requires_target": "^7.4.0",
+        "allows_fix": true,
+        "core_constraint": "^10.3 || ^11 || ^12",
+        "core_ok": true,
+        "php_constraint": null,
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       }
+      ],
+      "checked": [
+       {
+        "version": "1.5.0",
+        "requires_target": "^7.4.0 || ^6.6.3",
+        "allows_fix": true,
+        "core_constraint": "^9.5 || ^10 || ^11",
+        "core_ok": true,
+        "php_constraint": ">=8.1",
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       },
+       {
+        "version": "1.6.0",
+        "requires_target": "^7.4.0",
+        "allows_fix": true,
+        "core_constraint": "^10.3 || ^11 || ^12",
+        "core_ok": true,
+        "php_constraint": null,
+        "php_ok": true,
+        "conflicts": [],
+        "eligible": true
+       }
+      ]
+     }
+    ],
+    "unresolved": [],
+    "validated": true
+   },
+   "unblock_dry_run": {
+    "command": "composer update drupal/smtp phpmailer/phpmailer --with-dependencies --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [
+     {
+      "package": "drupal/smtp",
+      "from": "1.4.0",
+      "to": "1.6.0"
+     },
+     {
+      "package": "guzzlehttp/guzzle",
+      "from": "7.17.2",
+      "to": "7.17.5"
+     },
+     {
+      "package": "guzzlehttp/psr7",
+      "from": "2.13.6",
+      "to": "2.13.7"
+     },
+     {
+      "package": "phpmailer/phpmailer",
+      "from": "v6.12.0",
+      "to": "v7.5.0"
+     },
+     {
+      "package": "symfony/polyfill-intl-grapheme",
+      "from": "v1.43.3",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-mbstring",
+      "from": "v1.43.3",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-php83",
+      "from": "v1.43.0",
+      "to": "v1.44.1"
+     },
+     {
+      "package": "symfony/polyfill-php86",
+      "from": "v1.43.0",
+      "to": "v1.44.1"
+     }
+    ],
+    "nothing_to_modify": false,
+    "error": null
+   },
+   "dry_run": {
+    "command": "composer update phpmailer/phpmailer --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche)",
+    "ok": true,
+    "upgrades": [],
+    "nothing_to_modify": true,
+    "error": null
+   },
+   "reachable": false,
+   "collateral_updates": [],
+   "dev": false,
+   "dev_installed": "no"
+  }
+ },
+ "triage": {
+  "scope_note": "paquet de production (require) transitif",
+  "drupal_enabled": null,
+  "enabled_modules": [],
+  "enabled_why": "paquet PHP, pas un module Drupal",
+  "custom_usage": {
+   "prod": {
+    "hit_count": 0,
+    "files": [],
+    "hits": [],
+    "config_object_count": 0,
+    "config_objects": []
+   },
+   "current": {
+    "hit_count": 0,
+    "files": [],
+    "hits": [],
+    "config_object_count": 0,
+    "config_objects": []
+   }
+  },
+  "patches": {
+   "prod": [],
+   "current": []
+  },
+  "collateral_patches": {},
+  "chains": {
+   "prod": {
+    "drupal/smtp": [
+     "drupal/smtp",
+     "phpmailer/phpmailer"
+    ]
+   },
+   "current": {
+    "drupal/smtp": [
+     "drupal/smtp",
+     "phpmailer/phpmailer"
+    ]
+   }
+  },
+  "blocker_usage": {
+   "prod": {
+    "drupal/smtp": {
+     "hit_count": 0,
+     "files": [],
+     "config_object_count": 0
+    }
+   },
+   "current": {
+    "drupal/smtp": {
+     "hit_count": 0,
+     "files": [],
+     "config_object_count": 0
+    }
+   }
+  },
+  "blocker_patches": {},
+  "via_active": true,
+  "via_notes": [
+   "prod: drupal/smtp -> phpmailer/phpmailer (module activé)",
+   "current: drupal/smtp -> phpmailer/phpmailer (module activé)"
+  ],
+  "deploy": {
+   "prod": {
+    "dev_installed": "no",
+    "lines": [
+     {
+      "file": "iac/Makefile",
+      "line": 11,
+      "text": "docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev",
+      "no_dev": true,
+      "decisive": true
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 121,
+      "text": "- composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 172,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 313,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 60,
+      "text": "step \"composer install\"",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 61,
+      "text": "quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }",
+      "no_dev": false,
+      "decisive": false
+     }
+    ]
+   },
+   "current": {
+    "dev_installed": "no",
+    "lines": [
+     {
+      "file": "iac/Makefile",
+      "line": 11,
+      "text": "docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev",
+      "no_dev": true,
+      "decisive": true
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 121,
+      "text": "- composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 172,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": ".gitlab-ci.yml",
+      "line": 313,
+      "text": "- composer install --no-interaction --no-progress --prefer-dist",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 60,
+      "text": "step \"composer install\"",
+      "no_dev": false,
+      "decisive": false
+     },
+     {
+      "file": "scripts/post-pull-sync.sh",
+      "line": 61,
+      "text": "quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }",
+      "no_dev": false,
+      "decisive": false
+     }
+    ]
+   }
+  },
+  "fix_flags": {
+   "major_jump": true,
+   "minor_jump": false,
+   "unblock_update": true,
+   "parents_major_jump": false,
+   "parents_custom_usage": false,
+   "parents_local_patches": false,
+   "fix_blocked": false,
+   "local_patches": false,
+   "custom_usage": false,
+   "collateral_updates": false
+  },
+  "fix_risk": "high",
+  "fix_risk_reasons": [
+   "saut de version majeure",
+   "le correctif exige aussi de mettre à jour le paquet parent qui le bloque"
+  ],
+  "ambiguous": true,
+  "known_exploited": [],
+  "watched": null
+ },
+ "grid": {
+  "base_level": "next-week",
+  "level": "next-week",
+  "uncapped_level": "next-week",
+  "adjustments": [
+   {
+    "id": "fix-risk-high",
+    "delta": -1,
+    "text": "Correctif risqué (saut majeur, correctif bloqué, patchs locaux ou API utilisée par le code custom) et gravité non critique : on prend le temps de le tester."
+   }
+  ],
+  "ceiling": null,
+  "needs": {
+   "decide": false,
+   "explore": false
+  }
+ },
+ "ignored": null,
+ "verdict": {
+  "level": "next-week",
+  "source": "grid",
+  "grid_level": "next-week",
+  "provisional": false,
+  "stale": null,
+  "reasons": [
+   "Gravité maximale : Inconnue (PHPMailer will read any additional data in the input buffer after a TLS session is started with STARTTLS, which can result in the excess data appearing inside the TLS tunnel). Gravité lue dans aucune source (ni champ composer ni titre) : traitée comme inconnue.",
+   "8 avis, un seul correctif : composer update drupal/smtp phpmailer/phpmailer --with-dependencies vers 7.4.0.",
+   "paquet de production (require) transitif.",
+   "Chaîne de dépendance : prod: drupal/smtp -> phpmailer/phpmailer (module activé) ; current: drupal/smtp -> phpmailer/phpmailer (module activé).",
+   "Saut de version majeure : API potentiellement incompatible.",
+   "Contrainte qui empêche de mettre phpmailer/phpmailer seul à jour : drupal/smtp 1.4.0 impose ^6.1.7.",
+   "Parent à mettre à jour avec le paquet : drupal/smtp 1.4.0 -> 1.5.0 (contrainte ^1.5), qui débloque phpmailer/phpmailer (il exige phpmailer/phpmailer ^7.4.0 || ^6.6.3) ; saut mineur, compatible avec le core et les contraintes installées.",
+   "Action composite (un seul ticket) : drupal/smtp, phpmailer/phpmailer à mettre à jour ensemble ; confirmé par la simulation composer update --dry-run de l'ensemble. La gravité reste celle des avis du paquet vulnérable ; le risque des parents figure ici sans élever la criticité.",
+   "Usage de drupal/smtp dans le code custom (prod) : aucune occurrence (pas d'appel direct au paquet ni à ses classes).",
+   "Usage de drupal/smtp dans le code custom (current) : aucune occurrence (pas d'appel direct au paquet ni à ses classes).",
+   "Risque du correctif : high (saut de version majeure, le correctif exige aussi de mettre à jour le paquet parent qui le bloque).",
+   "Grille : Correctif risqué (saut majeur, correctif bloqué, patchs locaux ou API utilisée par le code custom) et gravité non critique : on prend le temps de le tester. (-1)",
+   "Niveau de base Semaine prochaine (gravité Inconnue), niveau de la grille : Semaine prochaine."
+  ],
+  "evidence": [
+   {
+    "kind": "commande",
+    "detail": "composer audit --locked --format=json (par branche, sur une copie de composer.json/composer.lock lue avec git show)"
+   },
+   {
+    "kind": "valeur",
+    "detail": "[prod+current] version installée v6.12.0, correctif 7.4.0, saut majeur"
+   },
+   {
+    "kind": "chaîne",
+    "detail": "[prod+current] composer why (lu dans le lock) drupal/smtp -> phpmailer/phpmailer"
+   },
+   {
+    "kind": "commande",
+    "detail": "[prod+current] composer show -a --format=json drupal/smtp [version] (copie temporaire, réseau) => 1.5.0: exige phpmailer/phpmailer ^7.4.0 || ^6.6.3, core ^9.5 || ^10 || ^11, éligible; 1.6.0: exige phpmailer/phpmailer ^7.4.0, core ^10.3 || ^11 || ^12, éligible"
+   },
+   {
+    "kind": "commande",
+    "detail": "[prod+current] composer update drupal/smtp phpmailer/phpmailer --with-dependencies --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche) => drupal/smtp 1.4.0 -> 1.6.0, guzzlehttp/guzzle 7.17.2 -> 7.17.5, guzzlehttp/psr7 2.13.6 -> 2.13.7, phpmailer/phpmailer v6.12.0 -> v7.5.0, symfony/polyfill-intl-grapheme v1.43.3 -> v1.44.1, symfony/polyfill-mbstring v1.43.3 -> v1.44.1, symfony/polyfill-php83 v1.43.0 -> v1.44.1, symfony/polyfill-php86 v1.43.0 -> v1.44.1"
+   },
+   {
+    "kind": "commande",
+    "detail": "[prod+current] composer update phpmailer/phpmailer --dry-run --no-scripts --no-plugins --no-interaction --no-audit --no-progress --ignore-platform-reqs  (copie temporaire de composer.json/composer.lock de la branche) => aucune modification"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] iac/Makefile:11 docker run --rm -v $${CI_PROJECT_DIR}:/var/www/html -w /var/www/html $${REGISTRY}/base-php:$${PHP_VERSION}-composer composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:121 - composer install --no-interaction --no-progress --no-scripts --ignore-platform-reqs  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:172 - composer install --no-interaction --no-progress --prefer-dist  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] .gitlab-ci.yml:313 - composer install --no-interaction --no-progress --prefer-dist  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] scripts/post-pull-sync.sh:60 step \"composer install\"  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "[prod+current] scripts/post-pull-sync.sh:61 quiet ddev composer install --no-interaction || { echo \"STOP: composer install failed\"; exit 1; }  (CI ou script de dev : informatif, ne décide pas)"
+   },
+   {
+    "kind": "fichier",
+    "detail": "paquet PHP, pas un module Drupal => aucun module correspondant"
+   }
+  ],
+  "critical_checks": [],
+  "label": "Semaine prochaine",
+  "signature": {
+   "lock_sha": {
+    "prod": "de6d749db322a1f269c1fa73b4bac0eedb91bbd432b94336a7f7825912661080",
+    "current": "de6d749db322a1f269c1fa73b4bac0eedb91bbd432b94336a7f7825912661080"
+   },
+   "grid_sha": "6f9bd045910a929a",
+   "advisories_sha": "961342cea95d4bc3",
+   "generated_at": "2026-12-10T10:17:49Z",
+   "digest": "d3bb4d2e545f409802401492e3113473"
+  }
+ }
+}

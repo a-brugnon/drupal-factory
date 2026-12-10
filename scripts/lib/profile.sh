@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sourced by every plugin script: loads the project profile (.drupal-factory/profile.env at the
-# root of the git repository containing the current directory) and defines factory_runtime.
+# root of the project: --project <path>, else the git repository containing the current directory) and defines factory_runtime.
 #
 # Everything the plugin keeps in a project lives under .drupal-factory/, never under .claude/:
 # Claude Code treats .claude/ as sensitive and refuses agent edits there.
@@ -8,9 +8,10 @@
 #   .drupal-factory/state/        orchestrator state, run logs, dashboard feed (STATE_DIR, ignored)
 #   .drupal-factory/local/        script logs, test PHP config, run marker, dashboard pid (ignored)
 FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/project-root.sh"  # REPO_ROOT: --project / DRUPAL_FACTORY_PROJECT, else the cwd repository; the plugin itself is refused
 FACTORY_DIR_REL=".drupal-factory"
-PROFILE_FILE="$REPO_ROOT/$FACTORY_DIR_REL/profile.env"
+PROFILE_FILE="${DRUPAL_FACTORY_PROFILE:-$REPO_ROOT/$FACTORY_DIR_REL/profile.env}"  # DRUPAL_FACTORY_PROFILE: profile kept elsewhere (tests, scheduled runs)
 LEGACY_PROFILE_FILE="$REPO_ROOT/.claude/drupal-factory.env"
 if [ ! -f "$PROFILE_FILE" ] && [ -f "$LEGACY_PROFILE_FILE" ]; then
   echo "WARN: using the legacy profile $LEGACY_PROFILE_FILE; move it to $PROFILE_FILE (git mv), agents cannot edit files under .claude/." >&2

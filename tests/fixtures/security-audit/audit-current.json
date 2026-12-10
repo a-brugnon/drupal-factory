@@ -1,0 +1,29 @@
+{
+  "advisories": {
+    "composer/composer": [
+      {"advisoryId": "PKSA-aaaa-0001", "packageName": "composer/composer", "affectedVersions": ">=2.9.6,<2.11.4",
+       "title": "Code execution via script commands in untrusted project despite --no-plugins and --no-scripts", "cve": null,
+       "link": "https://github.com/composer/composer/security/advisories/GHSA-xxxx", "reportedAt": "2026-12-09T16:31:14+00:00", "sources": [], "severity": "high"}
+    ],
+    "drupal/webform": {
+      "30": {"advisoryId": "SA-CONTRIB-2026-0393", "packageName": "drupal/webform", "affectedVersions": "<6.2.13 || >=6.3.0 <6.3.2",
+             "title": "Webform - Critical - Remote code execution - SA-CONTRIB-2026-0393", "cve": "CVE-2026-100001",
+             "link": "https://www.drupal.org/sa-contrib-2026-0393", "reportedAt": "2026-12-09T17:37:38+00:00", "sources": [], "severity": null},
+      "31": {"advisoryId": "SA-CONTRIB-2026-0396", "packageName": "drupal/webform", "affectedVersions": "<6.2.13 || >=6.3.0 <6.3.2",
+             "title": "Webform - Moderately critical - Cross-site scripting - SA-CONTRIB-2026-0396", "cve": null,
+             "link": "https://www.drupal.org/sa-contrib-2026-0396", "reportedAt": "2026-12-09T17:37:38+00:00", "sources": [], "severity": null},
+      "32": {"advisoryId": "SA-CONTRIB-2026-0414", "packageName": "drupal/webform", "affectedVersions": "<6.2.13 || >=6.3.0 <6.3.2",
+             "title": "Webform - Less critical - Access bypass - SA-CONTRIB-2026-0414", "cve": null,
+             "link": "https://www.drupal.org/sa-contrib-2026-0414", "reportedAt": "2026-12-09T17:37:38+00:00", "sources": [], "severity": null}
+    },
+    "phpmailer/phpmailer": [
+      {"advisoryId": "PKSA-bbbb-0002", "packageName": "phpmailer/phpmailer", "affectedVersions": "<7.4.0",
+       "title": "The Priority property is not validated, permitting header injection", "cve": null, "link": "https://example.test/a", "reportedAt": "2026-12-09T10:00:00+00:00", "sources": [], "severity": null}
+    ],
+    "spomky-labs/pki-framework": [
+      {"advisoryId": "PKSA-cccc-0003", "packageName": "spomky-labs/pki-framework", "affectedVersions": ">=1.0.0,<1.6.4",
+       "title": "Decoding and re-encoding ASN.1 numbers is still super-linear, so a few kilobytes of unauthenticated certificate cost tens of seconds of CPU", "cve": null, "link": null, "reportedAt": "2026-12-09T10:00:00+00:00", "sources": [], "severity": null}
+    ]
+  },
+  "abandoned": []
+}

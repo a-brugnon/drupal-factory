@@ -1,0 +1,10 @@
+{
+  "advisories": {
+    "drupal/webform": [
+      {"advisoryId": "SA-CONTRIB-2026-0396", "packageName": "drupal/webform", "affectedVersions": "<6.2.13 || >=6.3.0 <6.3.2",
+       "title": "Webform - Moderately critical - Cross-site scripting - SA-CONTRIB-2026-0396", "cve": null,
+       "link": "https://www.drupal.org/sa-contrib-2026-0396", "reportedAt": "2026-12-09T17:37:38+00:00", "sources": [], "severity": null}
+    ]
+  },
+  "abandoned": []
+}

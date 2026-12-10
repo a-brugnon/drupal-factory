@@ -436,6 +436,33 @@ class VerdictAndCacheTests(unittest.TestCase):
         self.assertIn("<details", page)
 
 
+    def test_report_page_is_readable_at_a_glance(self):
+        acts, _ = self.verdicts()
+        r = sa.build_report(GRID, self.branches, acts, self.cfg, NOW, ["avertissement <b>"], [])
+        page = rep.render(r, GRID)
+        # summary banner, overview table BEFORE the per-action detail, one row per action
+        self.assertIn("À faire en priorité", page)
+        self.assertIn('<table class="ov">', page)
+        self.assertLess(page.index('<table class="ov">'), page.index('<article class="action'))
+        self.assertEqual(page.count('<article class="action'), len(r["actions"]))
+        self.assertEqual(page.count('<tr><td data-l="Niveau">'), len(r["actions"]))
+        # severity and level carry a symbol and a word, not colour alone
+        self.assertRegex(page, r'<span class="mk now"><i aria-hidden="true">■</i>Maintenant</span>')
+        self.assertIn("indications de priorité, pas des échéances", page)
+        # no script, no external resource, escaped values, mobile-safe tables
+        self.assertNotRegex(page, r"<(script|link|img|iframe|object|embed)\b")
+        self.assertNotIn("<b>avertissement", page)
+        self.assertIn("avertissement &lt;b&gt;", page)
+        self.assertIn('class="tw"', page)
+        self.assertIn("Content-Security-Policy", page)
+
+    def test_report_page_without_urgent_action_says_so(self):
+        acts, _ = self.verdicts()
+        calm = [a for a in acts if a["package"] == "composer/composer"]
+        page = rep.render(sa.build_report(GRID, self.branches, calm, self.cfg, NOW, [], []), GRID)
+        self.assertIn("Rien à faire en priorité", page)
+
+
 class FakeRegistry:
     """Fixture of published versions: {package: {version: requires}} served through the composer_show seam."""
 

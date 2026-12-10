@@ -2,7 +2,7 @@
 #
 # Security auditor of the Composer dependencies (read only). One line per "update action", a verdict per action.
 #
-# Usage: security-audit.sh run   [--no-dry-run] [--no-llm] [--refresh|--refresh-llm]   collect (composer audit on the production branch and the
+# Usage: security-audit.sh [--project <path>] run   [--no-dry-run] [--no-llm] [--refresh|--refresh-llm]   collect (composer audit on the production branch and the
 #                                                            current branch), triage, report.json + report.html
 #                                                            --refresh: ignore the verdict cache and llm/ files, recompute and requeue
 #                                                            everything (old state archived in history/refresh-<date>/);
@@ -11,14 +11,21 @@
 #                                                            use it after the targeted analyses wrote their files
 #        security-audit.sh grid                              validate the verdict grid
 #        security-audit.sh path                              print the directory of the report
-# Needs no interaction (cron friendly). Exit code: 0 nothing at or above SECURITY_FAIL_ON (default "demain");
-# 10 something at or above, nothing "maintenant"; 20 at least one "maintenant"; 2 bad setup; 3 the audit failed
-# (composer, network). Never writes in the repository: only under STATE_DIR/security-audit/.
+# Needs no interaction (cron friendly). Exit code: 0 nothing at or above SECURITY_FAIL_ON (default "tomorrow");
+# 10 something at or above, nothing "now"; 20 at least one "now"; 2 bad setup; 3 the audit failed
+# (composer, network). Never writes a tracked file: only under STATE_DIR/security-audit/ (and, when git does not ignore .drupal-factory/, one line
+# `/.drupal-factory/` in the untracked .git/info/exclude).
+# Run it from the project root, or pass --project <path>: launched from the plugin directory it refuses (it would read the plugin composer.lock).
 # The profile is optional (the auditor works with detected defaults): .drupal-factory/profile.env or DRUPAL_FACTORY_PROFILE.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export FACTORY_ROOT="$(cd "$HERE/.." && pwd)"
-export REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if [ "${1:-}" = "--project" ]; then
+  [ -n "${2:-}" ] || { echo "ERROR: --project needs a path" >&2; exit 2; }
+  export DRUPAL_FACTORY_PROJECT="$2"; shift 2
+fi
+. "$HERE/lib/project-root.sh"
+export REPO_ROOT
 
 PROFILE_FILE="${DRUPAL_FACTORY_PROFILE:-$REPO_ROOT/.drupal-factory/profile.env}"
 HAVE_PROFILE=0
@@ -55,15 +62,15 @@ case "${1:-}" in
       [ "$mode" = merge ] && { echo "ERROR: --refresh/--refresh-llm only with 'run' (merge would archive the files of the analyses it must read)." >&2; exit 2; } ;;
     esac
     [ "$mode" = merge ] && args+=(--reuse-snapshot)
-    emit implementing "Audit de sécurité : collecte et tri ($mode)"
+    emit implementing "Security audit: collection and triage ($mode)"
     out="$(python3 -I "$HERE/security_audit.py" run "${args[@]}" "$@")"; rc=$?
     printf '%s\n' "$out"
     summary="$(printf '%s\n' "$out" | sed -n '1p')"
     case "$rc" in
       0)  emit done "$summary" ;;
-      10) emit done "$summary (au moins une action à demain ou plus)" --level warn ;;
-      20) emit done "$summary (au moins une action MAINTENANT)" --level error ;;
-      *)  emit failed "Audit de sécurité en échec (code $rc)" --level error ;;
+      10) emit done "$summary (at least one action at tomorrow or above)" --level warn ;;
+      20) emit done "$summary (at least one action NOW)" --level error ;;
+      *)  emit failed "Security audit failed (code $rc)" --level error ;;
     esac
     exit "$rc" ;;
   grid)
@@ -71,5 +78,5 @@ case "${1:-}" in
   path)
     case "$STATE_DIR" in /*) echo "$STATE_DIR/security-audit" ;; *) echo "$REPO_ROOT/$STATE_DIR/security-audit" ;; esac ;;
   *)
-    sed -n '3,18p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+    sed -n '3,20p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

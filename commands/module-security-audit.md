@@ -24,6 +24,10 @@ Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dr
       brief holding the action record from `report.json` (the entry whose `id` is the item's `action_id`), the branches and revisions, the item's
       `advisory_ids` (and `advisories_already_explored`: reuse the cached exploration for those, analyse only the others), and the absolute path
       of `exploration_file` (relative to the security-audit directory).
+      Put the item's `trusted_roles` (profile `SECURITY_TRUSTED_ROLES`, possibly empty) in the brief, with this rule: `reachable_by` is anonymous | authenticated | trusted (the role holding the needed
+      permission is in `trusted_roles`; never when the list is empty) | admin (`restrict access` or administrative permission) | none | unknown, and the explorer MUST read `user.settings` (`register`)
+      and report `registration.open` (open to any visitor: `authenticated` counts as `anonymous`; config not exported: unknown). The script then caps the level by exposure (grid `exposure_ceilings`:
+      authenticated or trusted "Demain", admin "Semaine prochaine", anonymous/unknown/unverifiable none), only when every maximal-severity advisory is `verified`, and refuses a decision above the cap.
    b. **Decide** (only when `needs.decide` is true; model `models.decide` of the item, default `fable`, the most capable one, reserved for this decision): once the explorer is done,
       launch `drupal-factory:drupal-security-decider` with the action record, the grid file, the exploration file and the absolute path of `decision_file`.
    The explorer must give a status (verified | unverifiable, with proof, and a reason if unverifiable) for every id of the item's `must_verify_ids`: no critical advisory stays "not verified".

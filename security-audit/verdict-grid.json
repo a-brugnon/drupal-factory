@@ -94,6 +94,21 @@
     "A cap, not a floor: a minor flaw stays low. 'only_current_branch' is true only when two branches are compared and the advisory is absent from the production branch;",
     "with a single branch analysed (current == production) the rule has no effect."
   ],
+  "exposure_ceilings": {
+    "_doc": [
+      "CAP rule from the REAL reachability of the flaw (the explorer's `reachable_by`), generic: no role or package name here. Keys of `ceilings` are reachability classes.",
+      "anonymous (and any open-registration account): no ceiling. unknown, unverifiable, none or missing proof: no ceiling (prudence unchanged).",
+      "authenticated = an account without a trusted role, trusted = a role listed in SECURITY_TRUSTED_ROLES (contributor...), admin = an administrative permission (`restrict access`): an administrator can already do everything.",
+      "It only plays when the reachability is `verified` (with a proof) for EVERY advisory of the maximal severity of the action: the most exposed one wins (one advisory reachable by an anonymous visitor cancels the cap).",
+      "`authenticated` is capped only when the exported config proves registration is NOT open to any visitor (user.settings register, exploration `registration.open` false + evidence); open registration = anonymous, unknown = no cap.",
+      "Applied after every raise, cumulated with `ceilings` (the lowest wins); the targeted decision above it is refused; the level before the cap stays in verdict.uncapped_level."
+    ],
+    "ceilings": {
+      "authenticated": {"max_level": "demain", "text": "exige un compte authentifié sans rôle de confiance : pas atteignable par un anonyme, jamais « Maintenant »."},
+      "trusted": {"max_level": "demain", "text": "exige un compte de confiance (rôle de SECURITY_TRUSTED_ROLES) : jamais « Maintenant »."},
+      "admin": {"max_level": "semaine-prochaine", "text": "exige une permission d'administration : un administrateur peut déjà tout faire."}
+    }
+  },
   "fix_risk": {
     "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint (and no unblocking version found), or a local patch on the package, or a major jump of another package pulled along. medium = custom code uses the package, or a minor jump, or the fix pulls other packages (upgraded), or it adds, removes or downgrades packages, or the fix needs its blocking parent package updated too. low = otherwise.",
     "high_if": ["major_jump", "fix_blocked", "local_patches", "collateral_major"],

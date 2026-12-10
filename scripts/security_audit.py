@@ -912,6 +912,43 @@ def grid_ceiling(grid, ctx):
     return best
 
 
+def exposure_ceiling(grid, action, exploration, trusted_roles=()):
+    """Generic CAP from the REAL reachability (grid `exposure_ceilings`). Returns (ceiling|None, note|None).
+    It only plays when the exploration says `verified` (with a proof) for EVERY advisory of the maximal severity of the action; the most
+    exposed advisory wins (one reachable by an anonymous visitor, or a status unknown/unverifiable/none, means no ceiling).
+    `authenticated` counts only when the exported config proves that registration is NOT open (exploration `registration.open` false with evidence):
+    open registration = anyone can become authenticated = anonymous; unknown = no ceiling. `trusted` without SECURITY_TRUSTED_ROLES is read as `authenticated`."""
+    spec = (grid or {}).get("exposure_ceilings")
+    if not spec or not isinstance(exploration, dict):
+        return None, None
+    table = spec["ceilings"]
+    given = {x.get("id"): x for x in exploration.get("per_advisory") or [] if isinstance(x, dict)}
+    reg = exploration.get("registration") if isinstance(exploration.get("registration"), dict) else {}
+    found, note = [], None
+    for adv in [a for a in action["advisories"] if a["severity"] == action["severity_max"]]:
+        x = given.get(adv["id"])
+        if not x or x.get("status") != "verified" or not x.get("evidence"):
+            return None, None
+        r = x.get("reachable_by")
+        if r == "trusted" and not trusted_roles:
+            r = "authenticated"
+        if r == "authenticated":
+            if reg.get("open") is True:
+                return None, ("Inscription ouverte à tout visiteur : un compte authentifié équivaut à un accès anonyme, aucun plafond d'exposition ("
+                              + "; ".join(str(e) for e in (reg.get("evidence") or [])[:2]) + ").")
+            if reg.get("open") is not False or not reg.get("evidence"):
+                return None, "Inscription non établie (configuration user.settings absente ou sans preuve) : un compte authentifié reste traité comme inconnu, aucun plafond."
+        if r not in table:
+            return None, None
+        found.append(r)
+    if not found:
+        return None, None
+    lv = grid["levels"]
+    r = max(found, key=lambda k: lv.index(table[k]["max_level"]))
+    return {"id": "exposure-" + r, "max_level": table[r]["max_level"], "text": table[r]["text"], "reachable_by": r,
+            "advisories": sorted(a["id"] for a in action["advisories"] if a["severity"] == action["severity_max"])}, None
+
+
 def risk_of_fix(grid, flags):
     spec = grid["fix_risk"]
     high = [f for f in spec["high_if"] if flags.get(f)]
@@ -1395,7 +1432,7 @@ def check_statuses(grid, action, exploration):
     return True, "", rows
 
 
-def validate_llm(grid, kind, data, action, exploration=None):
+def validate_llm(grid, kind, data, action, exploration=None, trusted_roles=None):
     """Returns (ok, why). A verdict without reasons and evidence is refused; so is one that leaves a critical advisory without status."""
     if not isinstance(data, dict):
         return False, "pas un objet JSON"
@@ -1410,6 +1447,9 @@ def validate_llm(grid, kind, data, action, exploration=None):
         ceil = (action.get("grid") or {}).get("ceiling")
         if ceil and grid["levels"].index(data["level"]) > grid["levels"].index(ceil["max_level"]):
             return False, f"niveau « {data['level']} » au-dessus du plafond « {ceil['max_level']} » ({ceil['text']})"
+        ex, _ = exposure_ceiling(grid, action, exploration, trusted_roles or ())
+        if ex and grid["levels"].index(data["level"]) > grid["levels"].index(ex["max_level"]):
+            return False, f"niveau « {data['level']} » au-dessus du plafond d'exposition « {ex['max_level']} » ({ex['text']})"
         if must_verify(grid, action):
             ok, why, rows = check_statuses(grid, action, exploration)
             if not ok:
@@ -1420,6 +1460,12 @@ def validate_llm(grid, kind, data, action, exploration=None):
     else:
         if not data.get("summary") or not data.get("evidence"):
             return False, "résumé ou preuves manquants"
+        known = {"anonymous", "authenticated", "trusted", "admin", "none", "unknown"}
+        for x in data.get("per_advisory") or []:
+            if isinstance(x, dict) and x.get("reachable_by") not in known:
+                return False, f"reachable_by invalide pour {x.get('id')} ({x.get('reachable_by')!r}) : {', '.join(sorted(known))}"
+            if isinstance(x, dict) and x.get("reachable_by") == "trusted" and trusted_roles is not None and not trusted_roles:
+                return False, "reachable_by « trusted » produit alors que SECURITY_TRUSTED_ROLES est vide : utiliser « authenticated »"
         if must_verify(grid, action):
             ok, why, _ = check_statuses(grid, action, data)
             if not ok:
@@ -1449,13 +1495,13 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
         else:
             level, source, provisional = g["level"], "grille", False
             if explore:
-                ok, why = validate_llm(grid, "exploration", explore, a)
+                ok, why = validate_llm(grid, "exploration", explore, a, trusted_roles=cfg.get("trusted_roles") or [])
                 if not ok:
                     status_note = f"analyse d'exploration ignorée : {why}"
                     refused = why
                     explore = None
             if decision:
-                ok, why = validate_llm(grid, "decision", decision, a, explore)
+                ok, why = validate_llm(grid, "decision", decision, a, explore, trusted_roles=cfg.get("trusted_roles") or [])
                 if not ok:
                     status_note = f"décision ignorée : {why}"
                     refused = why
@@ -1481,6 +1527,12 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 llm = {"decision": None, "exploration": explore}
             elif a["grid"]["needs"]["decide"] or a["grid"]["needs"]["explore"]:
                 provisional = True
+            # exposure cap (grid exposure_ceilings): the real reachability caps the level, after every raise, cumulated with `ceilings` (lowest wins)
+            exp_ceil, exp_note = exposure_ceiling(grid, a, explore, cfg.get("trusted_roles") or [])
+            uncapped_level = level
+            if exp_ceil and grid["levels"].index(level) > grid["levels"].index(exp_ceil["max_level"]):
+                level = exp_ceil["max_level"]
+            a["grid"]["exposure_ceiling"] = exp_ceil
             core = {"level": level, "source": source, "llm_decision": decision, "llm_exploration": explore}
             if decision:
                 reasons = [f"[analyse ciblée] {x}" for x in decision["reasons"]] + (
@@ -1494,6 +1546,15 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                 reasons.append("Provisoire : l'analyse ciblée (exposition réelle) n'a pas encore tranché ; le niveau de la grille est affiché par prudence.")
             verdict = {"level": level, "source": source, "grid_level": g["level"], "provisional": provisional,
                        "stale": a.get("stale"), "reasons": reasons, "evidence": evidence}
+            verdict["exposure_ceiling"] = exp_ceil
+            verdict["uncapped_level"] = uncapped_level if exp_ceil and uncapped_level != level else None
+            if exp_ceil:
+                verdict["reasons"].append(
+                    f"Plafond d'exposition « {grid['labels_fr'][exp_ceil['max_level']]} » (atteignable seulement par : {exp_ceil['reachable_by']}) : {exp_ceil['text']}"
+                    + (f" Niveau avant plafond : {grid['labels_fr'][uncapped_level]}, ramené à {grid['labels_fr'][level]}." if verdict["uncapped_level"]
+                       else " (le niveau est déjà sous le plafond)."))
+            if exp_note:
+                verdict["reasons"].append(exp_note)
             if status_note:
                 verdict["reasons"].append(status_note.capitalize() + ".")
             checks = []
@@ -1505,7 +1566,7 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
                     f"{c['id']} {c['status']} ({c['reachable_by']})" + (f", non vérifiable parce que : {c['why']}" if c["status"] == "unverifiable" else "")
                     for c in checks) + ".")
             if (provisional or a.get("stale")) and use_llm and not a["ignored"]:
-                item = llm_queue_item(grid, a, cached, root)
+                item = llm_queue_item(grid, a, cached, root, cfg.get("trusted_roles") or [])
                 item["refused"] = refused
                 queue.append(item)
             # sign and cache
@@ -1523,7 +1584,7 @@ def assemble_verdicts(grid, actions, branches, cfg, state_dir, now, use_llm=True
     return queue
 
 
-def llm_queue_item(grid, a, cached, root):
+def llm_queue_item(grid, a, cached, root, trusted_roles=None):
     known = []
     for adv in a["advisories"]:
         p = read_json(root / "cache" / "advisories" / f"{adv['id']}.json")
@@ -1539,6 +1600,8 @@ def llm_queue_item(grid, a, cached, root):
         "advisory_ids": sorted(x["id"] for x in a["advisories"]),
         "advisories_already_explored": known,
         "must_verify_ids": sorted(x["id"] for x in must_verify(grid, a)),
+        "trusted_roles": trusted_roles or [],
+        "exposure_rule": "reachable_by : anonymous | authenticated | trusted (rôle de trusted_roles) | admin | none | unknown ; lire user.settings (registration.open) si authenticated",
         "must_verify_rule": "chaque avis de must_verify_ids : statut verified|unverifiable + reachable_by + preuve (+ why si unverifiable)",
         "models": grid["llm"]["models"],
         "exploration_file": f"llm/{a['slug']}.exploration.json",
@@ -1629,6 +1692,7 @@ def load_cfg(env=os.environ):
         "grid_file": env.get("SECURITY_GRID_FILE") or "",
         "cache_ttl_days": int(env.get("SECURITY_CACHE_TTL_DAYS") or 0),
         "unblock_depth": int(env.get("SECURITY_UNBLOCK_DEPTH") or 0),
+        "trusted_roles": [x for x in re.split(r"[,\s]+", env.get("SECURITY_TRUSTED_ROLES") or "") if x],
     }
 
 

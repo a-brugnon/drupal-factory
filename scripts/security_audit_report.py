@@ -172,6 +172,10 @@ def short_points(a, grid):
         pts.append("Atteignabilité non analysée : l'analyse ciblée ne porte que sur les avis critiques.")
     kind, where = scope_text(a)
     pts.append(f"Paquet de {kind} ({where}).")
+    ec = a["verdict"].get("exposure_ceiling")
+    if ec:
+        pts.append(f"Plafonné à « {grid['labels_fr'][ec['max_level']]} » : {ec['text']}"
+                   + (f" (niveau avant plafond : {grid['labels_fr'][a['verdict']['uncapped_level']]})" if a["verdict"].get("uncapped_level") else ""))
     if t["known_exploited"]:
         pts.append("Exploitation active connue.")
     risk = RISK_FR.get(t["fix_risk"], t["fix_risk"])

@@ -31,6 +31,12 @@ Say what remains unverified.
 ## Ceiling
 If the action record has `grid.ceiling` (flaw only on the current branch, not in production), your level may not exceed `ceiling.max_level` (never `maintenant`): the script refuses it. Say in the reasons that it is not in production and must be fixed before the merge.
 
+## Exposure ceiling
+If the action record has `grid.exposure_ceiling` (or the explorer proved that every maximal-severity advisory needs an authenticated, trusted or administrative account, grid `exposure_ceilings`),
+your level may not exceed its `max_level` (authenticated or trusted: never `maintenant`, `demain` at most; admin: `semaine-prochaine` at most): the script refuses it. It cumulates with
+`grid.ceiling` (the lowest wins). It does not apply when one advisory is reachable by an anonymous visitor, when registration is open to any visitor, or when the reachability is unknown or unverifiable.
+Say in the reasons who is needed to reach the flaw.
+
 ## Output
 Write the JSON file named in the brief (`decision_file`), exactly:
 

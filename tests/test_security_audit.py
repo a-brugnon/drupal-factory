@@ -257,7 +257,7 @@ def exploration_for(acts, status="verified", only=None, why=None):
     for adv in sa.must_verify(GRID, a):
         if only is not None and adv["id"] not in only:
             continue
-        row = {"id": adv["id"], "status": status, "reachable_by": "admin" if status == "verified" else "unknown", "evidence": ["config/sync/user.role.anonymous.yml:12"]}
+        row = {"id": adv["id"], "status": status, "reachable_by": "anonymous" if status == "verified" else "unknown", "evidence": ["config/sync/user.role.anonymous.yml:12"]}
         if why:
             row["why"] = why
         rows.append(row)
@@ -816,3 +816,138 @@ class CollateralAndPinTests(unittest.TestCase):
         quiet = rep.render_collateral({"collateral": [{"package": "x/y", "type": "upgraded", "from": "1.0.0", "to": "1.0.1", "jump": "correctif", "major": False, "branches": ["prod"]}],
                                        "pins": {}, "pin_failed": []})
         self.assertNotIn(" open", quiet)
+
+
+class ExposureCeilingTests(unittest.TestCase):
+    """Grid `exposure_ceilings`: the real reachability of the max-severity advisories caps the level (generic, no role or package name in the grid)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_case(self, reach, status="verified", registration=None, roles="", cur_only=False, level="maintenant", per=None):
+        c = cfg(SECURITY_TRUSTED_ROLES=roles)
+        c["fail_on"], c["cache_ttl_days"] = "demain", 7
+        cur = make_branch("current", fixture("audit-current.json"), files(), c)
+        prod = make_branch("prod", fixture("audit-empty.json" if cur_only else "audit-current.json"), files(), c)
+        branches = {"prod": prod, "current": cur}
+        acts = sa.build_actions(GRID, branches, c)
+        a = action_of(acts, "drupal/webform")
+        exp = exploration_for(acts, status=status)
+        for row in exp["per_advisory"]:
+            row["reachable_by"] = (per or {}).get(row["id"], reach)
+        if registration is not None:
+            exp["registration"] = registration
+        llm = Path(self.tmp.name, "security-audit", "llm")
+        llm.mkdir(parents=True, exist_ok=True)
+        (llm / "drupal__webform.exploration.json").write_text(json.dumps(exp))
+        ids = sorted(x["id"] for x in a["advisories"])
+        (llm / "drupal__webform.decision.json").write_text(json.dumps({"advisory_ids": ids, "level": level, "reasons": ["r"], "evidence": ["e"]}))
+        queue = sa.assemble_verdicts(GRID, acts, branches, c, self.tmp.name, NOW)
+        return action_of(acts, "drupal/webform"), queue
+
+    CLOSED = {"open": False, "evidence": ["config/sync/user.settings.yml:5 => register: admin_only"]}
+
+    def test_anonymous_has_no_ceiling(self):
+        a, _ = self.run_case("anonymous")
+        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("maintenant", None))
+
+    def test_authenticated_is_capped_at_demain_when_registration_is_closed(self):
+        a, _ = self.run_case("authenticated", registration=self.CLOSED)
+        v = a["verdict"]
+        self.assertEqual((v["level"], v["source"], v["uncapped_level"], v["exposure_ceiling"]["max_level"]), ("demain", "grille", "maintenant", "demain"))
+        self.assertIn("Plafond d'exposition « Demain »", " ".join(v["reasons"]))
+
+    def test_the_decision_above_the_exposure_ceiling_is_refused_and_the_grid_level_is_capped(self):
+        a, queue = self.run_case("authenticated", registration=self.CLOSED, level="maintenant")
+        v = a["verdict"]
+        self.assertEqual((v["source"], v["level"]), ("grille", "demain"))  # grid said maintenant, capped; the decision was refused
+        self.assertEqual(v["uncapped_level"], "maintenant")
+        self.assertEqual(a["grid"]["uncapped_level"], "maintenant")
+        self.assertIn("au-dessus du plafond d'exposition", queue[0]["refused"])
+        ok, _ = self.run_case("authenticated", registration=self.CLOSED, level="demain")
+        self.assertEqual((ok["verdict"]["source"], ok["verdict"]["level"]), ("analyse ciblée", "demain"))
+
+    def test_trusted_is_capped_at_demain_with_its_reason(self):
+        a, _ = self.run_case("trusted", roles="content_editor,administrator")
+        ec = a["verdict"]["exposure_ceiling"]
+        self.assertEqual((a["verdict"]["level"], ec["max_level"], ec["reachable_by"]), ("demain", "demain", "trusted"))
+        self.assertIn("exige un compte de confiance", ec["text"])
+
+    def test_admin_is_capped_at_semaine_prochaine(self):
+        a, _ = self.run_case("admin", level="maintenant")  # refused (above the cap): the grid level is capped
+        self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]["max_level"], a["verdict"]["uncapped_level"]), ("semaine-prochaine", "semaine-prochaine", "maintenant"))
+        self.assertIn("un administrateur peut déjà tout faire", a["verdict"]["exposure_ceiling"]["text"])
+
+    def test_unknown_none_and_unverifiable_have_no_ceiling(self):
+        for reach, status in (("unknown", "verified"), ("none", "verified"), ("unknown", "unverifiable")):
+            a, _ = self.run_case(reach, status=status) if status == "verified" else (self.run_case(reach, status=status, level="maintenant")[0], None)
+            self.assertIsNone(a["verdict"]["exposure_ceiling"], (reach, status))
+            self.assertEqual(a["verdict"]["level"], "maintenant", (reach, status))
+
+    def test_mixed_advisories_the_most_exposed_wins(self):
+        acts_ids = None
+        a, _ = self.run_case("admin", per={"SA-CONTRIB-2026-0393": "anonymous"})
+        self.assertIsNone(a["verdict"]["exposure_ceiling"])
+        self.assertEqual(a["verdict"]["level"], "maintenant")
+        # authenticated + admin: the cap of the most exposed (authenticated -> demain), not the admin one
+        b, _ = self.run_case("admin", per={"SA-CONTRIB-2026-0393": "authenticated"}, registration=self.CLOSED)
+        self.assertEqual(b["verdict"]["exposure_ceiling"]["reachable_by"], "authenticated")
+        self.assertEqual(b["verdict"]["level"], "demain")
+
+    def test_an_advisory_of_max_severity_without_verified_status_means_no_ceiling(self):
+        c = cfg()
+        cur = make_branch("current", fixture("audit-current.json"), files(), c)
+        a = action_of(sa.build_actions(GRID, {"current": cur}, c), "drupal/webform")
+        exp = exploration_for([a], status="verified")
+        exp["per_advisory"] = [dict(r, reachable_by="admin") for r in exp["per_advisory"]][:1]
+        self.assertGreater(len([x for x in a["advisories"] if x["severity"] == a["severity_max"]]), 0)
+        self.assertEqual(sa.exposure_ceiling(GRID, a, exp, [])[0] is None, len([x for x in a["advisories"] if x["severity"] == a["severity_max"]]) > 1)
+
+    def test_open_registration_treats_authenticated_as_anonymous(self):
+        reg = {"open": True, "evidence": ["config/sync/user.settings.yml:5 => register: visitors"]}
+        a, _ = self.run_case("authenticated", registration=reg)
+        v = a["verdict"]
+        self.assertEqual((v["level"], v["exposure_ceiling"]), ("maintenant", None))
+        self.assertIn("Inscription ouverte", " ".join(v["reasons"]))
+        self.assertIn("register: visitors", " ".join(v["reasons"]))
+
+    def test_registration_unknown_or_unproven_means_no_ceiling(self):
+        for reg in (None, {"open": "unknown", "evidence": ["x"]}, {"open": False, "evidence": []}):
+            a, _ = self.run_case("authenticated", registration=reg)
+            self.assertEqual((a["verdict"]["level"], a["verdict"]["exposure_ceiling"]), ("maintenant", None), reg)
+
+    def test_empty_trusted_roles_never_produce_trusted(self):
+        # an exploration that says "trusted" with no SECURITY_TRUSTED_ROLES is refused (the file is ignored: no cap from it)
+        a, queue = self.run_case("trusted", roles="", registration=self.CLOSED)
+        self.assertIsNone(a["verdict"]["exposure_ceiling"])
+        exp = exploration_for([a])
+        for row in exp["per_advisory"]:
+            row["reachable_by"] = "trusted"
+        ok, why = sa.validate_llm(GRID, "exploration", exp, a, trusted_roles=[])
+        self.assertFalse(ok)
+        self.assertIn("SECURITY_TRUSTED_ROLES est vide", why)
+        self.assertTrue(sa.validate_llm(GRID, "exploration", exp, a, trusted_roles=["content_editor"])[0])
+        # robustness of the cap itself: trusted without roles is read as authenticated
+        self.assertEqual(sa.exposure_ceiling(GRID, a, dict(exp, per_advisory=[], registration=self.CLOSED), [])[0], None)
+        self.assertEqual(sa.load_cfg({"SECURITY_TRUSTED_ROLES": " a, b ,c"})["trusted_roles"], ["a", "b", "c"])
+        self.assertEqual(sa.load_cfg({})["trusted_roles"], [])
+        # the brief given to the explorer carries the list
+        a2, q2 = self.run_case("anonymous", roles="content_editor")
+        c = cfg(SECURITY_TRUSTED_ROLES="content_editor")
+        self.assertEqual(sa.llm_queue_item(GRID, a2, None, Path(self.tmp.name), c["trusted_roles"])["trusted_roles"], ["content_editor"])
+
+    def test_cumulates_with_not_in_production_the_lowest_wins(self):
+        a, _ = self.run_case("authenticated", registration=self.CLOSED, cur_only=True)
+        self.assertEqual(a["grid"]["ceiling"]["max_level"], "demain")  # not in production
+        self.assertEqual(a["verdict"]["level"], "demain")
+        b, _ = self.run_case("admin", cur_only=True, level="semaine-prochaine")
+        self.assertEqual(b["verdict"]["level"], "semaine-prochaine")  # admin cap is lower than the not-in-production one
+        self.assertEqual(b["verdict"]["exposure_ceiling"]["max_level"], "semaine-prochaine")
+
+    def test_grid_has_no_role_or_package_name_hard_coded(self):
+        spec = GRID["exposure_ceilings"]
+        self.assertEqual(set(spec["ceilings"]), {"authenticated", "trusted", "admin"})
+        self.assertNotRegex(json.dumps(spec["ceilings"]), r"content_editor|administrator|drupal/")

@@ -831,6 +831,16 @@ def grid_verdict(grid, ctx):
     return levels[idx], base, applied
 
 
+def grid_ceiling(grid, ctx):
+    """Generic CAP rule (grid `ceilings`): the strictest matching ceiling, applied AFTER every raise. A cap, never a floor."""
+    best = None
+    for c in grid.get("ceilings", []):
+        if evaluate_when(grid, c["when"], ctx):
+            if best is None or grid["levels"].index(c["max_level"]) < grid["levels"].index(best["max_level"]):
+                best = {"id": c["id"], "max_level": c["max_level"], "text": c["text"]}
+    return best
+
+
 def risk_of_fix(grid, flags):
     spec = grid["fix_risk"]
     high = [f for f in spec["high_if"] if flags.get(f)]
@@ -965,6 +975,10 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
             "ambiguous": ambiguous, "via_active": via_active,
         }
         level, base, applied = grid_verdict(grid, ctx)
+        uncapped = level
+        ceiling = grid_ceiling(grid, ctx)
+        if ceiling and grid["levels"].index(level) > grid["levels"].index(ceiling["max_level"]):
+            level = ceiling["max_level"]
         needs = {"decide": any(evaluate_when(grid, w, ctx) for w in grid["llm"]["decide_when_any"]),
                  "explore": any(evaluate_when(grid, w, ctx) for w in grid["llm"]["explore_when_any"])}
         ignored = cfg["ignore"].get(pkg)
@@ -1005,7 +1019,7 @@ def build_actions(grid, branches, cfg, dry_runs=None, lookup=False):
                 "fix_flags": flags, "fix_risk": fix_risk, "fix_risk_reasons": fix_risk_reasons,
                 "ambiguous": ambiguous, "known_exploited": known, "watched": watched_reason,
             },
-            "grid": {"base_level": base, "level": level, "adjustments": applied, "needs": needs},
+            "grid": {"base_level": base, "level": level, "uncapped_level": uncapped, "adjustments": applied, "ceiling": ceiling, "needs": needs},
             "ignored": ignored,
         }
         actions.append(action)
@@ -1123,6 +1137,11 @@ def human_reasons(action, grid):
         r.append("Paquet à surveiller : " + t["watched"])
     for a in g["adjustments"]:
         r.append(f"Grille : {a['text']} ({a['delta']:+d})")
+    if g.get("ceiling"):
+        c = g["ceiling"]
+        capped = g["uncapped_level"] != g["level"]
+        r.append(f"Plafond « {grid['labels_fr'][c['max_level']]} » : {c['text']}"
+                 + (f" Niveau de la grille avant plafond : {grid['labels_fr'][g['uncapped_level']]}, ramené à {grid['labels_fr'][g['level']]}." if capped else " (le niveau de la grille est déjà sous le plafond)."))
     r.append(f"Niveau de base {grid['labels_fr'][g['base_level']]} (gravité {sev[action['severity_max']]}), niveau de la grille : {grid['labels_fr'][g['level']]}.")
     return r
 
@@ -1270,6 +1289,9 @@ def validate_llm(grid, kind, data, action, exploration=None):
             return False, f"niveau invalide ({data.get('level')!r})"
         if not data.get("reasons") or not data.get("evidence"):
             return False, "raisons ou preuves manquantes (pas de verdict sans raisons)"
+        ceil = (action.get("grid") or {}).get("ceiling")
+        if ceil and grid["levels"].index(data["level"]) > grid["levels"].index(ceil["max_level"]):
+            return False, f"niveau « {data['level']} » au-dessus du plafond « {ceil['max_level']} » ({ceil['text']})"
         if must_verify(grid, action):
             ok, why, rows = check_statuses(grid, action, exploration)
             if not ok:

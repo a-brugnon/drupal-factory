@@ -28,6 +28,9 @@ Cross: severity, real exposure (module enabled, route reachable by an anonymous 
 Start from the grid level and move away from it only for a stated reason: the explorer's proof of reachability or non-reachability, a mitigation, an exploit. If the explorer says `unknown`, do not lower the grid level on that point.
 Say what remains unverified.
 
+## Ceiling
+If the action record has `grid.ceiling` (flaw only on the current branch, not in production), your level may not exceed `ceiling.max_level` (never `maintenant`): the script refuses it. Say in the reasons that it is not in production and must be fixed before the merge.
+
 ## Output
 Write the JSON file named in the brief (`decision_file`), exactly:
 

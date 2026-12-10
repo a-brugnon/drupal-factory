@@ -14,7 +14,7 @@ Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dr
 1. **Deterministic stage (no LLM).** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh run $ARGUMENTS` and keep its exit
    code. It runs `composer audit` on the production branch (`PROD_BRANCH`, detected main/master when unset) and on the current branch
    (git objects only, working tree untouched), groups the advisories by update action, triages each action (dev/prod, module enabled,
-   custom usage, local patches, major jump, blocked fix) and resolves blocked fixes (generic rule: when a parent package's constraint refuses the corrective version, it looks for the lowest compatible parent version and turns the action into one composite action, see `unblock` in the grid), applies the verdict grid `${CLAUDE_PLUGIN_ROOT}/security-audit/verdict-grid.json`
+   custom usage, local patches, major jump, blocked fix) and resolves blocked fixes (generic rule: when a parent package's constraint refuses the corrective version, it looks for the lowest compatible parent version and turns the action into one composite action, see `unblock` in the grid), applies the verdict grid (with its `ceilings`: a flaw only on the current branch is not in production, capped at "Demain", never "Maintenant"; the decider may not go above it) `${CLAUDE_PLUGIN_ROOT}/security-audit/verdict-grid.json`
    (or `SECURITY_GRID_FILE`). Exit 3 (composer or network failure) or 2 (bad setup): report the error as is and stop; never invent a result.
 
 2. **Targeted analysis, only for what the script cannot settle.** Read `STATE_DIR/security-audit/llm-queue.json` (`bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh path`

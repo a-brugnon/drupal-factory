@@ -85,6 +85,15 @@
     ],
     "max_depth": 3
   },
+  "ceilings": [
+    {"id": "not-in-production", "when": {"only_current_branch": true}, "max_level": "demain",
+     "text": "pas en production, à corriger avant le merge : la faille n'est que sur la branche courante, jamais « Maintenant »."}
+  ],
+  "_ceilings_doc": [
+    "CAP rule, applied AFTER every raise (known exploit, code execution...) and also to the decision of the targeted analysis (the script refuses a verdict above it).",
+    "A cap, not a floor: a minor flaw stays low. 'only_current_branch' is true only when two branches are compared and the advisory is absent from the production branch;",
+    "with a single branch analysed (current == production) the rule has no effect."
+  ],
   "fix_risk": {
     "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint (and no unblocking version found), or a local patch on the package. medium = custom code uses the package, or a minor jump, or the fix pulls other packages, or the fix needs its blocking parent package updated too. low = otherwise.",
     "high_if": ["major_jump", "fix_blocked", "local_patches"],

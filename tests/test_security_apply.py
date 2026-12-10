@@ -51,6 +51,12 @@ class Levels(unittest.TestCase):
         self.assertEqual({k: v["decision"] for k, v in d.items()}, {"a/now": "apply", "a/tom": "apply", "a/week": "skip", "a/none": "skip"})
         self.assertIn("--force a/week", d["a/week"]["reasons"][0])
 
+    def test_before_merge_action_capped_at_demain_is_applied_and_flagged(self):
+        # a flaw only on the current branch is never "maintenant" (auditor ceiling); it is applied by default like any "demain"
+        # and the commit goes on the current branch, flagged "avant merge"
+        d = sel(report(action("v/only-current", "demain", before_merge=True)))["v/only-current"]
+        self.assertEqual((d["decision"], d["before_merge"], d["level"]), ("apply", True, "demain"))
+
     def test_profile_can_restrict_to_maintenant(self):
         d = sel(report(action("a/now", "maintenant"), action("a/tom", "demain")), levels=["maintenant"])
         self.assertEqual(d["a/tom"]["decision"], "skip")

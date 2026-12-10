@@ -623,6 +623,76 @@ class UnblockTests(unittest.TestCase):
         self.assertIn("composer update vendor/parent vendor/lib --with-dependencies", page)
 
 
+class CeilingTests(unittest.TestCase):
+    """Cap rule: a flaw only on the current branch is not in production, so never "maintenant"."""
+
+    def acts(self, prod_audit, cur_audit, single=None):
+        c = cfg()
+        prod = make_branch("prod", prod_audit, files(), c)
+        cur = make_branch("current", cur_audit, files(), c)
+        branches = {single: {"prod": prod, "current": cur}[single]} if single else {"prod": prod, "current": cur}
+        return action_of(sa.build_actions(GRID, branches, c), "drupal/webform"), branches, c
+
+    def test_critical_rce_only_on_current_branch_is_capped_at_demain(self):
+        a, _, _ = self.acts(fixture("audit-empty.json"), fixture("audit-current.json"))
+        self.assertTrue(a["before_merge"])
+        self.assertEqual(a["grid"]["uncapped_level"], "maintenant")  # raised by the RCE rule first
+        self.assertEqual(a["grid"]["level"], "demain")  # then capped
+        self.assertEqual(a["grid"]["ceiling"]["id"], "not-in-production")
+        self.assertTrue(any("pas en production, à corriger avant le merge" in r for r in sa.human_reasons(a, GRID)))
+
+    def test_known_exploit_cannot_break_the_ceiling(self):
+        c = cfg(SECURITY_KNOWN_EXPLOITED="SA-CONTRIB-2026-0393")
+        cur = make_branch("current", fixture("audit-current.json"), files(), c)
+        prod = make_branch("prod", fixture("audit-empty.json"), files(), c)
+        a = action_of(sa.build_actions(GRID, {"prod": prod, "current": cur}, c), "drupal/webform")
+        self.assertEqual(a["grid"]["level"], "demain")
+
+    def test_minor_flaw_only_on_current_stays_low(self):
+        minor = {"advisories": {"drupal/webform": [{"advisoryId": "SA-L-1", "title": "Webform - Less critical - Cross-site scripting - SA-L-1",
+                                                     "affectedVersions": "<6.3.2", "severity": None, "link": None}]}}
+        a, _, _ = self.acts(fixture("audit-empty.json"), minor)
+        self.assertEqual(a["grid"]["level"], "rien-a-faire-urgent")  # a cap, not a floor
+        self.assertEqual(a["grid"]["uncapped_level"], "rien-a-faire-urgent")
+
+    def test_present_on_prod_and_current_is_unchanged(self):
+        a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-current.json"))
+        self.assertFalse(a["before_merge"])
+        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None))
+
+    def test_present_only_on_prod_is_unchanged(self):
+        a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-empty.json"))
+        self.assertTrue(a["only_prod"])
+        self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None))
+
+    def test_single_branch_analysed_rule_has_no_effect(self):
+        for role in ("prod", "current"):
+            a, _, _ = self.acts(fixture("audit-current.json"), fixture("audit-current.json"), single=role)
+            self.assertEqual((a["grid"]["level"], a["grid"]["ceiling"]), ("maintenant", None), role)
+
+    def test_decision_above_the_ceiling_is_refused_by_the_script(self):
+        a, branches, c = self.acts(fixture("audit-empty.json"), fixture("audit-current.json"))
+        c["fail_on"], c["cache_ttl_days"] = "demain", 7
+        with tempfile.TemporaryDirectory() as tmp:
+            acts = sa.build_actions(GRID, branches, c)
+            llm = Path(tmp, "security-audit", "llm")
+            llm.mkdir(parents=True)
+            exp = exploration_for(acts)
+            (llm / "drupal__webform.exploration.json").write_text(json.dumps(exp))
+            ids = sorted(x["id"] for x in action_of(acts, "drupal/webform")["advisories"])
+            dec = {"advisory_ids": ids, "level": "maintenant", "reasons": ["r"], "evidence": ["e"]}
+            (llm / "drupal__webform.decision.json").write_text(json.dumps(dec))
+            queue = sa.assemble_verdicts(GRID, acts, branches, c, tmp, NOW)
+            v = action_of(acts, "drupal/webform")["verdict"]
+            self.assertEqual((v["level"], v["source"]), ("demain", "grille"))
+            self.assertIn("au-dessus du plafond", queue[0]["refused"])
+            dec["level"] = "demain"
+            (llm / "drupal__webform.decision.json").write_text(json.dumps(dec))
+            acts = sa.build_actions(GRID, branches, c)
+            sa.assemble_verdicts(GRID, acts, branches, c, tmp, NOW)
+            self.assertEqual(action_of(acts, "drupal/webform")["verdict"]["source"], "analyse ciblée")
+
+
 class DefaultStateDirTests(unittest.TestCase):
     """No profile needed: the report lives in <project>/.drupal-factory/state/security-audit/."""
 

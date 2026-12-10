@@ -1,0 +1,100 @@
+{
+  "_doc": [
+    "Verdict grid of /drupal-factory:module-security-audit. Editable: the script reads it, nothing is hidden in a prompt.",
+    "A project can point to its own copy with SECURITY_GRID_FILE in .drupal-factory/profile.env.",
+    "How a verdict is computed (security-audit.py, no LLM): start from base_level[severity of the worst advisory of the action],",
+    "then add the delta of every adjustment whose `when` matches, then clamp to the ladder. The result is the grid verdict.",
+    "The delays are informative, not deadlines: 'demain' = important, but not to patch the same evening (Drupal fixes ship in the evening, French time).",
+    "`when` keys (all must match): scope (prod|dev), dev_deployed (yes|no|unknown), drupal_enabled (true|false|null), kind (drupal-module|drupal-theme|drupal-core|library|tool),",
+    "severity_at_least / severity_at_most (low|moderate|high|critical), class_any (some worst advisory has one of these classes), class_all (every advisory of the action is in these classes),",
+    "fix_risk (low|medium|high), known_exploited (bool), watched (bool), custom_usage (bool), transitive (bool), fix_blocked (bool), only_current_branch (bool), ambiguous (bool), via_active (bool: the package is reached through something really in use).",
+    "An adjustment may carry a `floor`: that rule alone never pushes the level under it.",
+    "Anything the script cannot settle (is the vulnerable route reachable by an anonymous visitor? sensitive data?) goes to the targeted analysis (llm.when_any)."
+  ],
+  "levels": ["rien-a-faire-urgent", "semaine-prochaine", "demain", "maintenant"],
+  "labels_fr": {
+    "maintenant": "Maintenant",
+    "demain": "Demain",
+    "semaine-prochaine": "Semaine prochaine",
+    "rien-a-faire-urgent": "Rien d'urgent"
+  },
+  "severity_order": ["unknown", "low", "moderate", "high", "critical"],
+  "severity_labels_fr": {
+    "critical": "Critique", "high": "Haute", "moderate": "Moyenne", "low": "Faible", "unknown": "Inconnue"
+  },
+  "severity_from_title": [
+    {"pattern": "\\bhighly critical\\b", "severity": "critical"},
+    {"pattern": "\\bless critical\\b", "severity": "low"},
+    {"pattern": "\\bnot critical\\b", "severity": "low"},
+    {"pattern": "\\bmoderately critical\\b", "severity": "moderate"},
+    {"pattern": "\\bcritical\\b", "severity": "critical"}
+  ],
+  "severity_from_composer": {"critical": "critical", "high": "high", "medium": "moderate", "moderate": "moderate", "low": "low"},
+  "classes": [
+    {"id": "rce", "pattern": "remote code execution|arbitrary code|code execution|\\bRCE\\b"},
+    {"id": "ssti", "pattern": "template injection"},
+    {"id": "deserialization", "pattern": "deserializ|unserializ"},
+    {"id": "sqli", "pattern": "sql injection"},
+    {"id": "path-traversal", "pattern": "path traversal|directory traversal|arbitrary file"},
+    {"id": "access-bypass", "pattern": "access bypass|authorization bypass|privilege escalation|authentication bypass|forge"},
+    {"id": "ssrf", "pattern": "server-side request forgery|\\bSSRF\\b"},
+    {"id": "xss", "pattern": "cross[- ]site scripting|\\bXSS\\b"},
+    {"id": "csrf", "pattern": "cross[- ]site request forgery|\\bCSRF\\b"},
+    {"id": "injection", "pattern": "injection"},
+    {"id": "info-disclosure", "pattern": "information disclosure|sensitive information|data exposure|leak"},
+    {"id": "dos", "pattern": "denial of service|\\bDoS\\b|ReDoS|super-linear|catastrophic backtracking|unbounded|\\bCPU\\b|cost[s]? [0-9.]+ ?s"}
+  ],
+  "base_level": {
+    "critical": "demain",
+    "high": "demain",
+    "moderate": "semaine-prochaine",
+    "low": "rien-a-faire-urgent",
+    "unknown": "semaine-prochaine"
+  },
+  "adjustments": [
+    {"id": "not-enabled", "when": {"drupal_enabled": false}, "delta": -2,
+     "text": "Le module/thème Drupal est installé mais n'est pas activé dans la configuration exportée (core.extension)."},
+    {"id": "dev-not-deployed", "when": {"scope": "dev", "dev_deployed": "no"}, "delta": -2,
+     "text": "Paquet de développement, et le déploiement installe sans les paquets dev (--no-dev) : il n'arrive pas en production."},
+    {"id": "dev-maybe-deployed", "when": {"scope": "dev", "dev_deployed": ["yes", "unknown"]}, "delta": -1,
+     "text": "Paquet de développement, mais un composer install sans --no-dev l'embarque (ou le déploiement n'a pas pu être établi) : moins exposé qu'un paquet de production, pas écarté."},
+    {"id": "known-exploit", "when": {"known_exploited": true}, "delta": 2,
+     "text": "Exploit public connu (déclaré dans SECURITY_KNOWN_EXPLOITED ou par l'analyse ciblée)."},
+    {"id": "critical-code-exec-enabled", "when": {"severity_at_least": "critical", "class_any": ["rce", "ssti", "deserialization", "sqli"], "drupal_enabled": true}, "delta": 1,
+     "text": "Faille critique d'exécution de code / injection dans un module activé : provisoirement traitée comme exposée tant que l'analyse ciblée n'a pas prouvé le contraire."},
+    {"id": "critical-code-exec-core", "when": {"severity_at_least": "critical", "class_any": ["rce", "ssti", "deserialization", "sqli"], "kind": "drupal-core"}, "delta": 1,
+     "text": "Faille critique d'exécution de code / injection dans le coeur, toujours chargé."},
+    {"id": "availability-only", "when": {"class_all": ["dos"]}, "delta": -1, "floor": "semaine-prochaine",
+     "text": "Tous les avis sont des dénis de service (disponibilité seule, pas de perte de confidentialité ni d'intégrité)."},
+    {"id": "library-unused", "when": {"kind": "library", "custom_usage": false, "transitive": true, "via_active": false, "severity_at_most": "moderate"}, "delta": -1,
+     "text": "Bibliothèque transitive, aucun usage dans le code custom, gravité moyenne ou moins : la route d'exposition passe par un autre paquet."},
+    {"id": "fix-risk-high", "when": {"severity_at_most": "moderate", "fix_risk": "high"}, "delta": -1, "floor": "semaine-prochaine",
+     "text": "Correctif risqué (saut majeur, correctif bloqué, patchs locaux ou API utilisée par le code custom) et gravité non critique : on prend le temps de le tester."},
+    {"id": "watched", "when": {"watched": true}, "delta": 1,
+     "text": "Paquet à surveiller (SECURITY_WATCH_PACKAGES)."}
+  ],
+  "fix_risk": {
+    "_doc": "The risk of the fix itself, computed by the script. high = major jump, or fix blocked by a constraint, or a local patch on the package. medium = custom code uses the package, or a minor jump, or the fix pulls other packages. low = otherwise.",
+    "high_if": ["major_jump", "fix_blocked", "local_patches"],
+    "medium_if": ["custom_usage", "minor_jump", "collateral_updates"]
+  },
+  "llm": {
+    "_doc": "Which actions get a targeted analysis. explore = Sonnet reads the code (exposure). decide = the most capable model (Fable) takes the final decision. The script settles everything else.",
+    "decide_when_any": [
+      {"severity_at_least": "critical", "scope": "prod", "drupal_enabled_not": false},
+      {"severity_at_least": "high", "scope": "prod", "drupal_enabled_not": false, "ambiguous": true}
+    ],
+    "explore_when_any": [
+      {"severity_at_least": "moderate", "scope": "prod", "drupal_enabled_not": false, "ambiguous": true},
+      {"severity_at_least": "critical", "scope": "prod", "drupal_enabled_not": false}
+    ],
+    "ambiguous_classes": ["xss", "access-bypass", "ssrf", "csrf", "info-disclosure", "injection", "path-traversal", "rce", "ssti", "deserialization", "sqli"],
+    "_ambiguous_doc": "ambiguous = the exposure decides (the script cannot tell if the route is reachable): a worst advisory has one of ambiguous_classes, or the severity is unknown, and the package is enabled or used.",
+    "models": {"explore": "sonnet", "decide": "fable"}
+  },
+  "exit_code": {
+    "_doc": "0 = no action at or above fail_on_level; 10 = at least one at or above, none 'maintenant'; 20 = at least one 'maintenant'; 3 = the audit itself failed (composer or network); 2 = bad setup. Overridable by SECURITY_FAIL_ON in the profile.",
+    "fail_on_level": "demain"
+  },
+  "cache": {"ttl_days": 7}
+}

@@ -1,0 +1,37 @@
+---
+description: Audit the Composer dependencies for security advisories (read only), one verdict per update action, static HTML report.
+argument-hint: "[--no-llm] [--no-dry-run]"
+allowed-tools: Bash, Read, Agent
+---
+
+Run the security audit of the current project. **Strictly read only**: no git write, no Jira, no `composer.json`/`composer.lock`
+change, no database, no `composer update` for real. Everything is written under `STATE_DIR/security-audit/`. Never ask the user
+anything (the command must also run unattended, for example `claude -p "/drupal-factory:module-security-audit"` from a cron job):
+decide from the profile and the defaults, and report what you could not do.
+
+Arguments: `$ARGUMENTS` (`--no-llm`: script only, no targeted analysis; `--no-dry-run`: skip the `composer update --dry-run` simulations).
+
+1. **Deterministic stage (no LLM).** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh run $ARGUMENTS` and keep its exit
+   code. It runs `composer audit` on the production branch (`PROD_BRANCH`, detected main/master when unset) and on the current branch
+   (git objects only, working tree untouched), groups the advisories by update action, triages each action (dev/prod, module enabled,
+   custom usage, local patches, major jump, blocked fix) and applies the verdict grid `${CLAUDE_PLUGIN_ROOT}/security-audit/verdict-grid.json`
+   (or `SECURITY_GRID_FILE`). Exit 3 (composer or network failure) or 2 (bad setup): report the error as is and stop; never invent a result.
+
+2. **Targeted analysis, only for what the script cannot settle.** Read `STATE_DIR/security-audit/llm-queue.json` (`bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh path`
+   gives the directory). Skip this step when `items` is empty or `--no-llm` was given (the report then marks those actions "provisoire").
+   For each item, in parallel:
+   a. **Explore** (`models.explore` of the item, default `sonnet`): launch the agent `drupal-factory:drupal-security-explorer` with a
+      brief holding the action record from `report.json` (the entry whose `id` is the item's `action_id`), the branches and revisions, the item's
+      `advisory_ids` (and `advisories_already_explored`: reuse the cached exploration for those, analyse only the others), and the absolute path
+      of `exploration_file` (relative to the security-audit directory).
+   b. **Decide** (only when `needs.decide` is true; model `models.decide` of the item, default `fable`, the most capable one, reserved for this decision): once the explorer is done,
+      launch `drupal-factory:drupal-security-decider` with the action record, the grid file, the exploration file and the absolute path of `decision_file`.
+   Pass the `model` parameter explicitly when launching them. These agents only read the project and write their own JSON file.
+   If an agent fails, leave its file absent: the report keeps the grid verdict, marked provisional.
+
+3. **Merge and render.** Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/security-audit.sh merge`. It validates the agents' files (a decision without reasons and
+   proofs, or about other advisories than the current ones, is refused), signs and caches the verdicts, and rewrites `report.json` and `report.html`.
+
+4. **Reply in a few lines**: the exit code (0 nothing at or above `SECURITY_FAIL_ON`, 10 something at "demain" or more, 20 something "maintenant"),
+   the actions per level with their verdict, the actions present only on the current branch ("à corriger avant merge"), what was not verified
+   (failed dry-runs, missing agent files, provisional verdicts), and the path of `report.html`. Do not paste the report.

@@ -10,7 +10,7 @@
 FACTORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 FACTORY_DIR_REL=".drupal-factory"
-PROFILE_FILE="$REPO_ROOT/$FACTORY_DIR_REL/profile.env"
+PROFILE_FILE="${DRUPAL_FACTORY_PROFILE:-$REPO_ROOT/$FACTORY_DIR_REL/profile.env}"  # DRUPAL_FACTORY_PROFILE: profile kept elsewhere (tests, scheduled runs)
 LEGACY_PROFILE_FILE="$REPO_ROOT/.claude/drupal-factory.env"
 if [ ! -f "$PROFILE_FILE" ] && [ -f "$LEGACY_PROFILE_FILE" ]; then
   echo "WARN: using the legacy profile $LEGACY_PROFILE_FILE; move it to $PROFILE_FILE (git mv), agents cannot edit files under .claude/." >&2
